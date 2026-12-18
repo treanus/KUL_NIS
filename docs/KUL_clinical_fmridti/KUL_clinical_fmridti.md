@@ -321,10 +321,11 @@ any normal run:
 | `05_melodic_*.html` | melodic's own `stats_*/report/00index.html` |
 | `05_rsfMRI_networks_report.{pdf,html}` | the rsfMRI networks step's report |
 | `06_Tract_Summary.pdf` | FWT, re-synced every run |
+| `06_Tract_report.html` | FWT bundle report: a live symlink while FWT runs, a copy afterwards (re-synced every run) |
 
 Figures are only drawn when absent, so a healthy tree renders nothing. The exceptions are
 the VBG montage and the tumour-segmentation PNG, which are genuinely derived and come back
-only when those steps re-run, and `06_Tract_QQ`, which comes with `-F`/`-R`.
+only when those steps re-run.
 
 The same change frees `Anat/T1w_fmriprep.nii.gz` and `Anat/T1w_GM.nii.gz`, which used to be
 recoverable only by re-running fmriprep. The GM mask is rebuilt only when missing, since it
@@ -381,11 +382,11 @@ One file per sub-command, scaffolded into the patient folder by `-s`:
 | file | drives | keys |
 |---|---|---|
 | `run_vbg.txt` | `KUL_VBG.sh` | `vbg_brain_extraction`, `vbg_parcellation`, `vbg_use_template_patch`, `vbg_multiscale_parc`, `vbg_overlap_report`, `vbg_hybrid_donor_blend`, `vbg_lesion_space` |
-| `run_fwt.txt` | `KUL_FWT_make_VOIs.sh`, `KUL_FWT_make_TCKs.sh` | `fwt_tracks_list`, `fwt_tracking_approach`, `fwt_algorithm`, `fwt_filtering`, `fwt_screenshots`, `fwt_tractometry`, `fwt_reordered_filtering`, `fwt_rfa_modulated_fod`, `fwt_cutoff` |
+| `run_fwt.txt` | `KUL_FWT_make_VOIs.sh`, `KUL_FWT_make_TCKs.sh` | `fwt_tracks_list`, `fwt_tracking_approach`, `fwt_algorithm`, `fwt_filtering`, `fwt_screenshots`, `fwt_tractometry`, `fwt_reordered_filtering`, `fwt_rfa_modulated_fod`, `fwt_cutoff`, `fwt_seeding` |
 | `run_fmri_glm.txt` | `KUL_fmriproc_spm_new.sh` / `KUL_fmriproc_nilearn_new.sh` | `do_fmri_glm`, `glm_engine`, `fmri_smooth_fwhm`, `fmri_pfwe` |
 | `run_rsfmri_networks.txt` | `KUL_run_rsfMRI_networks.sh` | `do_rsfmri_networks`, `rsfmri_profile` |
 | `run_dsc.txt` | `KUL_dsc_perfusion.sh` | `do_dsc`, `dsc_window`, `dsc_smooth_fwhm` |
-| `run_multiparc.txt` | `KUL_FS_multiparc.sh` | `use_fastsurfer` |
+| `run_multiparc.txt` | `KUL_FS_multiparc.sh` | `fs_engine` (`clinical` = recon-all-clinical, default; `recon-all`; `fastsurfer`; `volume` = volume-only, no surfaces). A study config without `fs_engine` but with the older `use_fastsurfer` key keeps classic `recon-all`, with a note in the log |
 | `run_karawun.txt` | `KUL_karawun_prepare.sh` | `do_karawun`, `karawun_threshold_tumor`, `karawun_threshold_dbs` |
 | `sequences.txt` | `KUL_dcm2bids.sh` | series search-strings |
 | `tracks_list.txt` | FWT bundle list | `<bundle>,<streamlines>` per line |
@@ -406,7 +407,7 @@ applies. The files say so where it matters.
 | `-N` | `do_rsfmri_networks` | `run_rsfmri_networks.txt` |
 | `-C` | `rsfmri_profile` | `run_rsfmri_networks.txt` |
 | `-W` | `do_dsc` (inverted sense) | `run_dsc.txt` |
-| `-X` | `use_fastsurfer` | `run_multiparc.txt` |
+| `-X` | `fs_engine` | `run_multiparc.txt` |
 | `-U` | `fwt_rfa_modulated_fod` | `run_fwt.txt` |
 | `-Q` | `fwt_tractometry` | `run_fwt.txt` |
 | `-A` | `fwt_reordered_filtering` | `run_fwt.txt` |
@@ -531,7 +532,7 @@ These three flags control how the fMRI activation overlays look. Because each sc
 - `RESULTS/.../Tracto/` — final bundles as MRtrix `.tck`, plus tract density maps regridded to T1w
 - `RESULTS/.../TRK/` — the same bundles as TrackVis `.trk`, for **freeview** (which does not read `.tck`). Written by `KUL_FWT_make_TCKs.sh` next to each `.tck` and copied here; the conversion reference is the FA/tracking space, not the FreeSurfer parcellation — see the `.trk` comment in that script for why that distinction matters when the dMRI and T1w come from different sessions
 - `RESULTS/.../Perfusion/` — DSC perfusion maps and lesion/NAWM ratios, when DSC data is present (see [KUL_dsc_perfusion](/docs/KUL_dsc_perfusion/KUL_dsc_perfusion.md))
-- `REPORT/sub-{participant}_06_Tract_QQ/` — with `fwt_tractometry: 1`, one self-contained interactive HTML per bundle (drag-to-rotate metric tower, bundle geometry, along-tract profiles for every metric, and an endpoint-connectivity table + heatmap naming the parcels the bundle joins), plus `sub-{participant}_FWT_report.html`: a single page with every bundle's screenshots, switchable between the four renderings, filterable by bundle name, each linking to its own detail page
+- `REPORT/sub-{participant}_06_Tract_report.html` — with `fwt_screenshots: 1`, one self-contained page with every bundle: its screenshots (switchable between the renderings, filterable by name), status (pending, tracking, done, no final bundle, ...) and streamline count. With `fwt_tractometry: 1` each bundle also has its tractometry page embedded (drag-to-rotate metric tower, bundle geometry, along-tract profiles, endpoint-connectivity table). While FWT runs this is a symlink to the live report, which rebuilds after every bundle and reloads itself every 60 s; once FWT is done it is replaced by a copy.
 - `*_figures_*/` — PNG screenshots for review (Tracto, SPM/fMRI and Clinical), per underlay and orientation
 - `RESULTS/.../PACS/` — DICOM series for PACS, created only with `-R` (via `KUL_nii2dcm.py`, using a donor DICOM for correct study/series linkage). `PACS/Clinical_*` holds the lesion and DSC perfusion series; `PACS/fMRI_*` and `PACS/Tracto_*` hold the activation and tract series; `PACS/Quant/` holds measurable series (see below).
 - `RESULTS/.../PACS_input/` — manual drop folders, see [Exporting your own maps](#exporting-your-own-maps) below
@@ -615,7 +616,7 @@ This pipeline ties together most of KUL_NIS, so it needs the full software stack
 
 - dcm2bids / dcm2niix
 - ANTs, FSL
-- FreeSurfer (8.2.0, or FastSurfer with `use_fastsurfer: 1` in `study_config/run_multiparc.txt`)
+- FreeSurfer 8.2.0 (multiparc uses recon-all-clinical by default; `fs_engine: recon-all`, `fastsurfer` or `volume` in `study_config/run_multiparc.txt` for the others)
 - fmriprep
 - MRtrix3 (**3.0.8-2097-g99963980**, `dev` branch, built with CMake+Ninja)
 - SPM12 (MATLAB)

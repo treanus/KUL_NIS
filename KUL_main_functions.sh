@@ -346,6 +346,35 @@ function KUL_conda_bootstrap {
     return 1
 }
 
+# Print the path of a python interpreter that can import all the given modules;
+# return 1 (printing nothing) if none can.
+#   usage: py=$(KUL_find_python numpy scipy nibabel) || { echo "ERROR ..."; exit 1; }
+# Tried in order: $KUL_PYTHON (set it to force one), python3 on PATH, the conda
+# env $KUL_PYTHON_ENV (default scilpy), FreeSurfer's fspython. The python3 on
+# PATH is whatever conda env happens to be active (e.g. KUL_dicom, which has no
+# nibabel), so callers must never assume it has the scientific stack.
+function KUL_find_python {
+    local _mods _imp _cand _base _cands=()
+    _mods=("$@")
+    _imp=$(IFS=,; echo "${_mods[*]}")
+    [ -n "${KUL_PYTHON:-}" ] && _cands+=("$KUL_PYTHON")
+    _cands+=("$(command -v python3 2>/dev/null)")
+    for _base in "$(conda info --base 2>/dev/null)" "${KUL_CONDA_BASE:-}" "$HOME/miniforge3" \
+                 "/opt/kul_software/miniforge3"; do
+        [ -n "$_base" ] && _cands+=("$_base/envs/${KUL_PYTHON_ENV:-scilpy}/bin/python")
+    done
+    [ -n "${FREESURFER_HOME:-}" ] && _cands+=("$FREESURFER_HOME/bin/fspython")
+    _cands+=("$(command -v fspython 2>/dev/null)")
+    for _cand in "${_cands[@]}"; do
+        [ -n "$_cand" ] && [ -x "$_cand" ] || continue
+        if [ ${#_mods[@]} -eq 0 ] || "$_cand" -c "import ${_imp}" >/dev/null 2>&1; then
+            printf '%s\n' "$_cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
 function KUL_activate_conda_env {
     ENV_TO_ACTIVATE=$1
     # function to activate a certain conda env

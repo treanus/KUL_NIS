@@ -5,6 +5,16 @@
 #  NOTE: *whether* multiparc runs is decided by KUL_clinical_fmridti.sh's -t
 #  (types 4, 5, 6). This file controls only how it runs.
 
-#  -X: use FastSurfer instead of plain recon-all for the reconstruction step
-#      (faster, requires a GPU; default is FreeSurfer 8.2.0 recon-all)
-use_fastsurfer: 0
+#  fs_engine: the FreeSurfer reconstruction before the atlases (KUL_FS_multiparc.sh -E)
+#    clinical   recon-all-clinical (FreeSurfer 8): SynthSeg + SynthSR + SynthSurf. Works on
+#               any contrast/resolution, robust to lesions and motion, about 1 h on CPU. Default.
+#    recon-all  classic recon-all -all (about 5-6 h); best for clean, high-resolution 3D T1w
+#    fastsurfer FastSurfer + recon-all -make all (faster with a GPU)
+#    volume     volume-only, no surfaces: SynthSeg + atlases moved from fsaverage with ANTs
+#               (about 1 h). Validated on a template only: fine for coarse atlases, but
+#               Lausanne 5 / HCPMMP1 differ from the surface-based ones, so do not mix it with
+#               surface-based subjects in one analysis. For templates and T1s where surfaces fail.
+#  A subject that already has a finished reconstruction keeps it, whatever this says;
+#  use -r ("Redo: multiparc?" and then "Also redo the reconstruction?") to change engines.
+#  The older key "use_fastsurfer: 1" still works and means fs_engine: fastsurfer.
+fs_engine: clinical

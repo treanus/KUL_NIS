@@ -178,7 +178,6 @@ function KUL_run_FWT {
 
         task_in="KUL_FWT_make_VOIs.sh -p ${participant} \
         -F $cwd/BIDS/derivatives/freesurfer/sub-${participant}/mri/aparc+aseg.mgz \
-        -M $cwd/BIDS/derivatives/cmp/sub-${participant}/anat/sub-${participant}_label-L2018_desc-scale3_atlas.nii.gz \
         -c $cwd/study_config/${config} \
         -d $cwd/dwiprep/sub-${participant}/ses-${ses} \
         -o $kulderivativesdir/sub-${participant}/ses-${ses}/FWT \
@@ -188,7 +187,6 @@ function KUL_run_FWT {
 
         task_in="KUL_FWT_make_TCKs.sh -p ${participant} \
         -F $cwd/BIDS/derivatives/freesurfer/sub-${participant}/mri/aparc+aseg.mgz \
-        -M $cwd/BIDS/derivatives/cmp/sub-${participant}/anat/sub-${participant}_label-L2018_desc-scale3_atlas.nii.gz \
         -c $cwd/study_config/${config} \
         -d $cwd/dwiprep/sub-${participant}/ses-${ses} \
         -o $kulderivativesdir/sub-${participant}/ses-${ses}/FWT \

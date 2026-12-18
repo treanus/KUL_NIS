@@ -28,6 +28,271 @@ entries below are the detailed change log.
     `RSFMRI_*_DIR` folders itself, so pipeline runs are unaffected; for standalone
     use (e.g. `step4_compare.py`), set `RSFMRI_BASE_DIR`.
 
+
+## Unreleased (2026-12-16 — SS3T-CSD for single-shell data, recon-all-clinical for multiparc)
+
+### `KUL_dwiprep.sh`: SS3T-CSD is the 3-tissue FOD for single-shell data
+
+- `-d dhollander` now picks the FOD algorithm from the data: `dwi2fod msmt_csd` for
+  2 or more non-zero shells, SS3T-CSD for one shell (+b=0). The log line gives the
+  shells and the volumes per shell. Both write `response/dhollander_{wmfod,gm,csf}.mif`,
+  so nothing downstream changes; SS3T outputs carry `SS3T-CSD_*` header tags.
+- SS3T-CSD is MRtrix3Tissue's `ss3t_csd_beta1` (MPL-2.0), ported to the MRtrix3
+  development branch KUL_software_setup installs (3.0.8-2102; not the 3.0.x releases,
+  whose Python API it cannot use: it stops with a message there) and shipped in `share/dwiprep/ss3t/` (README there: changes and validation
+  against MRtrix3Tissue). MRtrix3Tissue no longer has to be installed.
+- An existing msmt_csd FOD of single-shell data is kept, with a warning that says
+  how to redo it with SS3T.
+- The 2-tissue `dhollander_wmfod_noGM.mif` is no longer made.
+- `-N` (and `mtnormalise: 1` in the dwiprep config): also writes mtnormalise'd
+  `response/dhollander_{wmfod,gm,csf}_norm.mif`; `KUL_dwiprep_anat.sh -N` brings the
+  WM FOD to the T1w, and `KUL_clinical_fmridti.sh` passes `-N` on to KUL_FWT.
+
+### `KUL_FS_multiparc.sh`: recon-all-clinical by default (`-E`)
+
+- New `-E clinical|recon-all|fastsurfer`; default `clinical` (recon-all-clinical:
+  SynthSeg + SynthSR + SynthSurf, any contrast/resolution, about 1 h on CPU).
+  `-X` still means `-E fastsurfer`.
+- A finished reconstruction (`scripts/recon-all.done` or
+  `scripts/recon-all-clinical.done`) is kept whatever `-E` says.
+- `share/fs_clinical/KUL_recon_all_clinical_finish.sh` checks the recon-all-clinical
+  outputs (the script itself does not stop when a late step fails), adds `nu.mgz`
+  (copy of `synthSR.mgz`, for the hypothalamus segmentation) and writes
+  `scripts/recon-all-clinical.done`.
+- All three engines run through a short `/tmp` symlink to the subjects dir, as
+  KUL_VBG does, against FreeSurfer 8.2.0's `mris_register` long-path crash.
+
+### `KUL_clinical_fmridti.sh`
+
+- `study_config/run_multiparc.txt`: `fs_engine: clinical | recon-all | fastsurfer`
+  (default `clinical`). The old `use_fastsurfer: 1` still means `fastsurfer`.
+- `-r` now also asks "Redo: multiparc (FreeSurfer parcellations)?" (types 4, 5, 6).
+  Yes clears `multiparc.done` and the atlas marker; a second question asks whether to
+  redo the reconstruction too (deletes `BIDS/derivatives/freesurfer/sub-*`), for
+  example after changing `fs_engine`.
+
+### `KUL_FS_multiparc.sh -E volume` (volume-only, no surfaces)
+
+- Fourth engine, also `-V`: SynthSeg 2 (`--parc --robust`) for aseg + DK, Lausanne2018 1-5,
+  HCPMMP1, a2009s and lobes moved from a volumetric fsaverage cache with ANTs SyN and put
+  on the SynthSeg cortex, wmparc by the `--labelwm` rule, the same FreeSurfer tools for
+  thalamus / brainstem / hippocampus-amygdala / hypothalamus, GM/WM/CSF maps from the
+  SynthSeg posteriors (`-A`: Atropos-refined). Same output names in `mri/`; done flag
+  `scripts/volume_multiparc.done`. Code in `share/multiparc_vol/` (README there:
+  validation on a population T1 template against recon-all -- Dice subcortical 0.90,
+  DK 0.77, Lausanne s1 0.79, s5 0.55, HCPMMP1 0.63; good for coarse atlases, do not mix
+  with surface-based subjects in one analysis).
+- `run_multiparc.txt`: `fs_engine: volume`. `-r` redoes a volume-only subject whole.
+- Corpus callosum (labels 251-255, inclusion regions in 10 KUL_FWT CC bundles) and fornix
+  (250) as recon-all makes them: `mri_cc` on the SynthSeg aseg, then the CC labels written
+  into the WM of aseg, aparc+aseg and every atlas built from it. On a healthy subject the
+  CC matches recon-all (Dice 0.86).
+- Hemisphere repair right after SynthSeg (`vol_label_transfer.py hemifix`). Next to a
+  glioma, SynthSeg labelled an 8 cm3 detached patch of right cortex as left (left DK
+  labels included). That put right cortex into left DK regions, and bent `mri_cc`'s
+  midline into a 104 mm wide "CC" with a 7 cm3 "fornix". Detached islands of one
+  hemisphere surrounded by the other are now relabelled. On that patient the CC is
+  4.6 cm3 (recon-all-clinical 4.6, Dice 0.88), the fornix is present, and left DK on
+  right cortex drops from 4702 to 440 voxels. A healthy brain has about 65 voxels moved.
+- The CC is still checked (1.5-9 cm3, at most 20 mm left-right). Last resort if it fails:
+  fsaverage's CC through the atlas registration, and no fornix (fsaverage has none), so
+  KUL_FWT cannot track Fx_LT/RT; the log warns.
+- Checked against the labels KUL_FWT's recipes use: every one is present except the six
+  that recon-all itself lacks (choroid plexus, optic chiasm, and three Lausanne brainstem
+  labels that KUL_FWT builds itself).
+
+### `KUL_dwiprep.sh -z auto_mbn`: band seams for MB > 2 (experimental)
+
+- `KUL_dwiprep_seam.py` now handles any multiband factor: an MB=M series is screened at
+  its M-1 band interfaces (slices k*N/M), each like the MB=2 seam. `check` and `auto`
+  only report a dip there; `auto_mbn` (config `seam_correction: auto_mbn`) also corrects
+  it, with the same gain estimator. Not validated on real MB>2 data yet.
+- MB=2 is unchanged: same code path and bit-identical output (checked against the
+  previous script); its `seam_gate.json` keeps the same fields.
+
+### `KUL_clinical_fmridti.sh`
+
+- VBG: `run_vbg.txt` `vbg_parcellation` defaults to `5` (recon-all-clinical, new in
+  KUL_VBG.sh).
+- FWT seeding: `run_fwt.txt` `fwt_seeding: exhaustive | default`. `exhaustive` (default)
+  keeps KUL_FWT's 10000 x target seed budget; `default` passes `-D` (tckgen's own
+  1000 x target).
+- FWT report: `REPORT/sub-*_06_Tract_report.html`. A symlink to the live report while
+  FWT runs (it rebuilds after every bundle and reloads itself), a copy once FWT is
+  done. Replaces `REPORT/sub-*_06_Tract_QQ/` (the report now embeds the spider pages).
+- PACS DICOMs: a series is skipped as "already exist" only when its conversion
+  finished (marker in `KUL_LOG/sub-*_PACS/done/`, written by `_run_nii2dcm` on
+  success). A failed or killed conversion removes its partial series, so a re-run redoes
+  it instead of skipping it. Series made before this change count as done only if they
+  hold one DICOM per screenshot.
+- PACS renders: the mrview time limit is 10 min per orientation as before, but 20 min
+  for the Associative group render (up to 24 bundles in one mrview), which was being cut
+  off on a slower, loaded host. Both can be set: `KUL_RENDER_TIMEOUT`,
+  `KUL_RENDER_TIMEOUT_ASSOC` (seconds); a timeout now says so in the log.
+
+### recon-all-clinical: the brain mask now covers brainstem and cerebellum
+
+- recon-all-clinical (FreeSurfer 8.2.0) writes `brainmask.mgz`, `brain.mgz` and
+  `norm.mgz` from SynthSurf's cerebral mask: on a test subject they covered 10% of the
+  brainstem, 7% of the cerebellum and none of the 4th ventricle. KUL_FWT uses
+  `brainmask.mgz` as its tracking mask and `brain.mgz` for registration, so brainstem and
+  cerebellar bundles were cut; `segment_subregions brainstem` reads `norm.mgz`, so the
+  brainstem subfields were wrong too (whole brainstem 10.4 cm3, Dice 0.18 against aseg).
+- New `KUL_recon_all_clinical_fullbrain` (`share/fs_clinical/KUL_recon_all_clinical_finish.sh`,
+  run by the finish step): mask = original mask + aseg without CSF (label 24), dilated
+  2 voxels with holes filled. Inside it, `brainmask`/`brain`/`norm` keep their values
+  and take `synthSR.norm.mgz` where they were empty. Originals kept as `*.cerebrum.mgz`.
+  On the test subject: brainstem and cerebellum 100% covered, about 3,100 voxels outside
+  aseg added; after the remake, whole brainstem 24.2 cm3, Dice 0.69 against aseg
+  (thalamic nuclei Dice 0.84).
+- Existing subjects are patched when `KUL_FS_multiparc.sh` runs again: it removes the
+  brainstem and thalamus subsegmentations made from the clipped `norm.mgz` and remakes
+  them. `KUL_clinical_fmridti.sh` reruns multiparc for unpatched recon-all-clinical
+  subjects and warns that FWT has to be redone (`-r`) when `FWT.done` exists.
+- KUL_FWT stops on an unpatched recon-all-clinical subject instead of tracking in a
+  cerebrum-only mask.
+
+### `KUL_dwiprep.sh`: free-water eliminated DTI by default (`-F` skips it)
+
+- New `share/dwiprep/KUL_dwi_fwe.py`: bi-tensor FWE-DTI (Pasternak 2009) with free water
+  fixed at 3.0e-3 mm2/s, grid search over f, sigma from the dwidenoise noise map.
+  - Multi-shell: shells up to b=1500 (`--bmax`), no priors (Hoy 2014).
+  - Single-shell: spatial prior on f (tau 0.15, 3 passes) plus a tissue MD prior
+    (0.8 +/- 0.1 e-3 mm2/s), the setting chosen and checked on a b=1000 research
+    dataset. On a subject of that dataset it reproduces the study's maps (r >= 0.9997
+    for f, FA, MD).
+- Fitted on `dwi/biascorr.mif` (the acquired resolution: independent noise, and the grid
+  of `dwi/noiselevel.mif`), then regridded onto the grid of `qa/fa.nii.gz`:
+  `qa/fwe/fwe_{f,FA,MD,AD,RD,S0}.nii.gz`. The raw fit is in `qa/fwe/native/`, and model,
+  shells and summary values are in `qa/fwe/fwe_info.json`. About 1 min for a
+  single-shell 32-direction scan on 8 threads.
+- A failure is an error: dwiprep goes on, but the session ends as `done_with_errors`
+  (no `dwiprep_is_done.log`), so the next run retries FWE. `-F` skips FWE.
+- `KUL_dwiprep_anat.sh` writes `qa/fwe/fwe_*_reg2T1w.nii.gz` (rigid, the grid of
+  `qa/fa_reg2T1w.nii.gz`); KUL_FWT `-Q` profiles them as `FW_f`, `FWE_FA`, `FWE_MD`,
+  `FWE_AD`, `FWE_RD`.
+- dwiprep config: `free_water_dti: 1` (default) or `0` (adds `-F`).
+
+### `KUL_dwiprep_group_fba.sh` v2.0: the MRtrix3 FBA pipeline
+
+- Rewritten to follow the MRtrix3 documentation "Fibre density and cross-section -
+  Multi-tissue CSD" step by step, with SS3T-CSD for single-shell data as in the
+  MRtrix3Tissue FBA guide. The steps:
+  - per-subject dhollander responses before upsampling, then responsemean
+  - upsampling to 1.25 mm, unless dwiprep already upsampled
+  - FODs with the group responses, then mtnormalise
+  - population_template from 30-40 subjects (`-t`), mrregister, and an intersection
+    template mask
+  - fod2fixel -fmls_peak_value 0.06
+  - FD via fixelcorrespondence, FC via warp2metric, then log FC and FDC
+  - a 20 M streamline template tractogram, SIFTed to 2 M
+  - fixelconnectivity, fixelfilter smooth
+  - fixelcfestats for FD, log FC and FDC (`-d`/`-c`)
+- Every step resumes. A step counts as done only through its marker in `fba/.done/`,
+  written after it succeeded, so a killed step is redone and never used half-written.
+  `fba/analysis.txt` records `-s`, `-p`, the subjects and the template subjects; a
+  resume with other values stops (use another `-g`). Other streamline counts, `-d`/`-c`
+  or `-x` redo only what depends on them; earlier statistics are kept, renamed.
+  Tractograms carry their exact counts in their names (`tracks_<N>.tck`,
+  `tracks_<N>_sift_<M>.tck`). Subjects with a different shell scheme are refused (a
+  group-average response needs one scheme).
+- The FOD algorithm follows the data (`-a` is gone). `-s native|reg2T1w` works now.
+- `tckgen -seed_voxels` / `-seed_image` and `fixelcfestats -ttests` / positional contrast
+  are detected, so multi-shell data works with MRtrix 3.0.x and the development branch;
+  single-shell data (SS3T) needs the development branch.
+- v1.0 could not run on single-shell data, had a dead `-s`, used a wrong reg2T1w mask
+  name, averaged responses over mixed shell schemes, and had no statistics.
+- Tested end to end on 4 single-shell subjects (b=1000, 29 directions, 2 mm): SS3T FODs,
+  a 1.25 mm template, FD/log FC/FDC and fixelcfestats for all three. Run with fewer
+  streamlines through `KUL_FBA_TCKGEN`/`KUL_FBA_SIFT` (environment; the defaults stay at
+  20 M/2 M). With such data the 0.06 peak threshold kept 2.8 fixels per template voxel
+  (1.6 M fixels); check the fixel mask, as the documentation says, and raise `-p` if it
+  holds noise peaks.
+
+### `KUL_dwiprep_group_fba.sh` v2.1: hybrid (T1-refined) population template, the new default
+
+- **`-m hybrid` (default).** Registration to the template no longer rests on the FODs
+  alone, which leave the cortex and the deep grey matter poorly aligned:
+  - population_template on WM FOD + GM + CSF (multi-tissue), `-initial_alignment
+    robust_mass`, `-warp_dir`; the other subjects get mrregister on the same 3 tissues
+  - every subject's T1 (from `KUL_dwiprep_anat.sh`, put in DWI space) is warped into
+    FOD-template space at 1 mm; the T1 template is the median of the template subjects'
+    T1s, refined by 3 rounds of ANTs SyN (CC) without a shape update, so it stays in
+    FOD-template space
+  - per subject, ANTs SyN of the FOD-warped T1 to that template (CC, plus the WM-FOD l=0
+    image at weight 0.5); the ANTs warp, converted to an MRtrix deformation
+    (warpinit/antsApplyTransforms/warpcorrect), composed with the FOD warp, is the
+    subject's `subject2template_warp.mif`, used by every later step as before
+  - the FOD template is rebuilt through these warps (mean of the reoriented FODs); a T1
+    template in the same space is written (`template/T1_template.nii.gz`)
+  - QC per subject, FOD-only vs hybrid warps (WM peak angle, GM and T1 correlation with
+    the templates): `template/hybrid/hybrid_eval.tsv`, summary in the log. It needs a
+    python with numpy/scipy/nibabel (`KUL_find_python`); without one it is skipped with a
+    warning.
+  In a 44-subject single-shell study this approach improved every subject: median WM
+  peak angle to the template 17.8 to 14.6 degrees, GM r 0.71 to 0.82, T1 r 0.80 to 0.91.
+  The ported script, tested end to end on 5 single-shell subjects (4 in the template,
+  1 registered to it), improved all 5 on every measure: median WM peak angle 12.0 to
+  11.6 degrees (the non-template subject 21.8 to 19.9), GM r 0.86 to 0.90, T1 r 0.94 to
+  0.97. An identical rerun redid nothing.
+  It needs `KUL_dwiprep_anat.sh` output (`T1w/`, and `dwi_reg/` for `-s native`) and ANTs;
+  a missing T1 stops the run at the start. `KUL_FBA_T1_ROUNDS` and
+  `KUL_FBA_ANTS_ITER/_SHRINK/_SMOOTH` (environment) change the refinement for tests and
+  are recorded with the analysis.
+- **`-m fod`** is v2.0's template (the MRtrix documentation's WM-FOD population_template
+  and mrregister). Analyses made before `-m` existed are read as `-m fod`; the default
+  (hybrid) is refused on them, with the difference shown.
+- **Resume.** When a step up to the fixel mask is redone, the markers of every later
+  step go (only that subject's for a subject's own step), so nothing made from the old
+  result is reused; the per-subject fixel steps clear that subject's FD/FC-derived
+  markers and the smoothing and statistics. Redoing the fixel mask clears the fd/fc/
+  log_fc/fdc folders, whose index belongs to the old mask (fixelcorrespondence refused
+  to write into them; found while testing the resume).
+
+### Audit fixes (2026-12-16): no silent failures in the changes above
+
+- **Python.** The free-water and seam scripts need numpy, scipy and nibabel, which the
+  `python3` on PATH may lack (the KUL_dicom env has no nibabel): FWE then failed on every
+  subject with one WARNING line. New `KUL_find_python` (`KUL_main_functions.sh`) picks
+  `$KUL_PYTHON`, `python3`, the conda env `${KUL_PYTHON_ENV:-scilpy}` or `fspython`,
+  whichever has them; `KUL_dwiprep.sh` stops at the start if none does. The multiparc
+  scripts (both repos) and the volume mode do the same, and the recon-all-clinical patch
+  checks that its python has numpy, scipy and nibabel.
+- **Seam (`-z`).** A failure now stops dwiprep before eddy and removes `dwi/degibbs.mif`,
+  so the rerun redoes denoise/degibbs and the seam step (it used to skip them and run eddy
+  on uncorrected data, then end as done).
+- **FWE.** A failure counts as an error (above). `KUL_dwiprep_anat.sh` registers the FWE
+  maps outside its done check (maps from a later dwiprep run are picked up, and redone
+  when newer) and stops when that registration fails. `KUL_dwi_fwe.py` runs its pipelines
+  with pipefail and says so when `--sigma` is missing.
+- **recon-all-clinical patch.** `brainmask.cerebrum.mgz`, the done marker, used to be the
+  first file written; a crash halfway left a half-patched subject that counted as done.
+  It is now written last (renamed from `brainmask.cerebrum.tmp.mgz`), every image goes
+  through a temporary name, and a rerun starts from the kept originals. Already-done
+  VBG `-P 5` subjects are patched by `KUL_clinical_fmridti.sh` too (both copies).
+- **Engine of older studies.** A `study_config/run_multiparc.txt` with `use_fastsurfer`
+  but no `fs_engine` (made before recon-all-clinical became the default) keeps
+  `recon-all`, so new subjects of that study do not silently get another engine.
+- **Volume mode.** A crash of the CC check stops the run (it used to be taken for an
+  implausible CC: fsaverage CC, no fornix). Subjects started before hemifix get it on
+  resume, or are refused if labels were already built from the unrepaired SynthSeg.
+  Leftover cortex voxels no longer keep their DK id (misread as a Lausanne parcel). The
+  shared fsaverage cache is built under a lock.
+- **FBA:** resume markers and parameter checks (see the FBA entry above).
+- **SS3T docs:** the port needs the MRtrix3 development branch, not 3.0.x; it now says so
+  and stops with a message on an older library.
+- `KUL_dwiprep.sh` stops when the participant has no BIDS dwi folder (wrong `-p`, BIDS not
+  made yet). It used to loop over nothing and write `dwiprep_is_done.log` (found while
+  testing; older than these changes).
+- FWT: `KUL_FWT_make_VOIs.sh` now exits 1 when a bundle's VOIs failed. `KUL_clinical_fmridti.sh`
+  still runs `KUL_FWT_make_TCKs.sh`, which tracks the complete bundles and skips (and
+  lists) the others, but writes no `FWT.done`.
+- `KUL_DRT.sh` passed `-M <MSBP atlas>` to the FWT scripts, which KUL_FWT v2 does not
+  accept (VOIs) or reads as the rind depth (TCKs); removed (FWT finds the Lausanne atlas
+  next to `-F`). Older than these changes.
+- FastSurfer (`-E fastsurfer`) also runs through a short symlink.
+- Subject codes removed from comments and docs.
+
 ## Unreleased (2026-11-13 — DSC ROI report: perfusion numbers per tumour compartment)
 
 ### `KUL_nii2dcm.py`: square pixels for quantitative series (`-q` / `--label`)

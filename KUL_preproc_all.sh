@@ -540,6 +540,13 @@ function task_KUL_dwiprep {
             extra_options_seam=" -z $seam_correction "
         fi
 
+        extra_options_fwe=""
+        [ "$free_water_dti" = "0" ] && extra_options_fwe=" -F "
+        extra_options_mtnorm=""
+        if [ "$mtnormalise" = "1" ]; then
+            extra_options_mtnorm=" -N "
+        fi
+
         extra_options_loresd=""
         if [[ "$dwipreproc_options" == *"lore_sd"* ]]; then
             if [ -z "$loresd_env" ]; then
@@ -550,7 +557,7 @@ function task_KUL_dwiprep {
         fi
 
         task_dwiprep_cmd=$(echo "KUL_dwiprep.sh -p ${BIDS_participant} \
-            $extra_options_dwi2mask $extra_options_synb0 $extra_options_shard $extra_options_revphase $extra_options_native $extra_options_seam $extra_options_loresd -n $ncpu_dwiprep \
+            $extra_options_dwi2mask $extra_options_synb0 $extra_options_shard $extra_options_revphase $extra_options_native $extra_options_seam $extra_options_mtnorm $extra_options_fwe $extra_options_loresd -n $ncpu_dwiprep \
             -d \"$dwipreproc_options\" -e \"${eddy_options} \" -v 1")
             # > $dwiprep_log 2>&1 ")
 
@@ -567,7 +574,7 @@ function task_KUL_dwiprep {
             mkdir -p VSC
             cp $kul_main_dir/VSC/master_dwiprep.pbs VSC/run_dwiprep.pbs
             task_command=$(echo "KUL_dwiprep.sh -p \${BIDS_participant} \
-    $extra_options_dwi2mask $extra_options_synb0 $extra_options_revphase $extra_options_native $extra_options_seam $extra_options_loresd -n $ncpu_dwiprep \
+    $extra_options_dwi2mask $extra_options_synb0 $extra_options_revphase $extra_options_native $extra_options_seam $extra_options_mtnorm $extra_options_fwe $extra_options_loresd -n $ncpu_dwiprep \
     -d \"$dwipreproc_options\" -e \"${eddy_options} \" -v 1 \
     > \$dwiprep_log 2>&1 ")
             kul_echo $task_command
@@ -613,7 +620,9 @@ function task_KUL_dwiprep_anat {
 
         kul_e2cl " performing KUL_dwiprep_anat on subject ${BIDS_participant}... (using $dwiprep_anat_ncpu cores, logging to $dwiprep_anat_log)" ${log}
 
-        KUL_dwiprep_anat.sh -p ${BIDS_participant} -n $dwiprep_anat_ncpu -v \
+        extra_options_anat_mtnorm=""
+        [ "$mtnormalise" = "1" ] && extra_options_anat_mtnorm=" -N "
+        KUL_dwiprep_anat.sh -p ${BIDS_participant} -n $dwiprep_anat_ncpu -v $extra_options_anat_mtnorm \
             > $dwiprep_anat_log 2>&1 &
 
         dwiprep_anat_pid="$!"
@@ -1301,6 +1310,20 @@ if [ $expert -eq 1 ]; then
     fi 
     kul_echo "  do_dwiprep: $do_dwiprep"
 
+    # optional config field (0|1), see KUL_dwiprep.sh -N / KUL_dwiprep_anat.sh -N: also write
+    # mtnormalise'd dhollander outputs and bring the WM FOD to the T1w. Read here, outside
+    # do_dwiprep, because the dwiprep_anat block below uses it too. Absent means 0.
+    mtnormalise=$(grep -E "^[[:space:]]*mtnormalise:" $conf | head -n 1 | sed "s/[[:space:]]*#.*$//" | cut -d':' -f 2 | sed 's/[^0-9]//g')
+    [ -z "$mtnormalise" ] && mtnormalise=0
+    case $mtnormalise in 0|1) ;; *) echo "ERROR: mtnormalise in $conf must be 0 or 1 (got '$mtnormalise')" >&2; exit 1;; esac
+    kul_echo "  mtnormalise: $mtnormalise"
+    # optional config field (0|1, default 1), see KUL_dwiprep.sh -F: free-water eliminated
+    # DTI in qa/fwe/ (0 skips it)
+    free_water_dti=$(grep -E "^[[:space:]]*free_water_dti:" $conf | head -n 1 | sed "s/[[:space:]]*#.*$//" | cut -d':' -f 2 | sed 's/[^0-9]//g')
+    [ -z "$free_water_dti" ] && free_water_dti=1
+    case $free_water_dti in 0|1) ;; *) echo "ERROR: free_water_dti in $conf must be 0 or 1 (got '$free_water_dti')" >&2; exit 1;; esac
+    kul_echo "  free_water_dti: $free_water_dti"
+
     if [ $do_dwiprep -eq 1 ]; then
 
         dwiprep_options=$(grep -E "^[[:space:]]*dwiprep_options:" $conf | head -n 1 | sed "s/[[:space:]]*#.*$//" | cut -d':' -f 2 | tr -d '\r')
@@ -1320,7 +1343,7 @@ if [ $expert -eq 1 ]; then
         # optional config field (off | check | auto), see KUL_dwiprep.sh -z; absent means off
         seam_correction=$(grep -E "^[[:space:]]*seam_correction:" $conf | head -n 1 | sed "s/[[:space:]]*#.*$//" | cut -d':' -f 2 | tr -d '\r' | tr 'A-Z' 'a-z' | sed 's/^ *//;s/ *$//')
         [ -z "$seam_correction" ] && seam_correction=off
-        case $seam_correction in off|check|auto) ;; *) echo "ERROR: seam_correction in $conf must be off, check or auto (got '$seam_correction')" >&2; exit 1;; esac
+        case $seam_correction in off|check|auto|auto_mbn) ;; *) echo "ERROR: seam_correction in $conf must be off, check, auto or auto_mbn (got '$seam_correction')" >&2; exit 1;; esac
 
         dwi2mask_method=$(grep -E "^[[:space:]]*dwi2mask_method:" $conf | head -n 1 | sed "s/[[:space:]]*#.*$//" | cut -d':' -f 2 | sed 's/[^0-9]//g')
 

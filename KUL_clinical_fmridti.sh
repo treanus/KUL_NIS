@@ -281,11 +281,11 @@ else
             echo >&2
             exit 2
         ;;
-        X) # retired: now use_fastsurfer
+        X) # retired: now fs_engine
             echo >&2
-            echo "ERROR: -X was replaced by 'use_fastsurfer' in study_config/run_multiparc.txt." >&2
+            echo "ERROR: -X was replaced by 'fs_engine' in study_config/run_multiparc.txt." >&2
             echo "       Edit that config, then re-run without -X." >&2
-            echo "       For a one-off run, use: -x use_fastsurfer=<value>" >&2
+            echo "       For a one-off run, use: -x fs_engine=fastsurfer" >&2
             echo >&2
             exit 2
         ;;
@@ -500,7 +500,7 @@ _cfg_d="$cwd/study_config"
 
 # KUL_VBG.sh -- whether VBG runs at all, and extra-axial mode, come from -t
 vbg_brain_extraction=$(KUL_read_config   "$_cfg_d/run_vbg.txt" vbg_brain_extraction   1)
-vbg_parcellation=$(KUL_read_config       "$_cfg_d/run_vbg.txt" vbg_parcellation       1)
+vbg_parcellation=$(KUL_read_config       "$_cfg_d/run_vbg.txt" vbg_parcellation       5)
 vbg_use_template_patch=$(KUL_read_config "$_cfg_d/run_vbg.txt" vbg_use_template_patch 1)
 vbg_multiscale_parc=$(KUL_read_config    "$_cfg_d/run_vbg.txt" vbg_multiscale_parc    1)
 vbg_overlap_report=$(KUL_read_config     "$_cfg_d/run_vbg.txt" vbg_overlap_report     1)
@@ -516,6 +516,11 @@ fwt_screenshots=$(KUL_read_config          "$_cfg_d/run_fwt.txt" fwt_screenshots
 fwt_tractometry=$(KUL_read_config          "$_cfg_d/run_fwt.txt" fwt_tractometry          0)
 fwt_reordered_filtering=$(KUL_read_config  "$_cfg_d/run_fwt.txt" fwt_reordered_filtering  0)
 fwt_rfa_modulated_fod=$(KUL_read_config    "$_cfg_d/run_fwt.txt" fwt_rfa_modulated_fod    0)
+fwt_seeding=$(KUL_read_config              "$_cfg_d/run_fwt.txt" fwt_seeding              exhaustive)
+case "$fwt_seeding" in
+    exhaustive|default) ;;
+    *) echo "ERROR: fwt_seeding in run_fwt.txt must be exhaustive or default (got '$fwt_seeding')" >&2; exit 2 ;;
+esac
 # Empty default on purpose: unset means "let KUL_FWT_make_TCKs.sh decide", which is
 # MRtrix's own cutoff for a CSD reconstruction and 0.05 for a lore_sd one. Only a
 # non-empty value is passed through as -X.
@@ -536,6 +541,12 @@ revonly_setting=$(KUL_read_config "$_cfg_d/${dwiprep_config_file}" rev_phase_for
 # family and follows whichever variant that flag selected
 do_dwiprep_MNI=$(KUL_read_config "$_cfg_d/${dwiprep_config_file}" do_dwiprep_MNI 1)
 
+# mtnormalise (3-tissue bias field + intensity normalisation of the dhollander outputs).
+# Also in the -D config, and one switch for the whole workflow: KUL_dwiprep.sh -N (via
+# KUL_preproc_all.sh), KUL_dwiprep_anat.sh -N and KUL_FWT_make_{VOIs,TCKs}.sh -N, so FWT
+# tracks (and computes its fixel metrics) on the normalised WM FOD. Off by default.
+dwi_mtnormalise=$(KUL_read_config "$_cfg_d/${dwiprep_config_file}" mtnormalise 0)
+
 # KUL_run_rsfMRI_networks.sh
 rsfmri_networks=$(KUL_read_config "$_cfg_d/run_rsfmri_networks.txt" do_rsfmri_networks 0)
 rsfmri_profile=$(KUL_read_config  "$_cfg_d/run_rsfmri_networks.txt" rsfmri_profile     Presurgical)
@@ -547,7 +558,29 @@ dsc_smooth_fwhm=$(KUL_read_config "$_cfg_d/run_dsc.txt" dsc_smooth_fwhm 3)
 if [ "$do_dsc" = "1" ]; then skip_dsc=0; else skip_dsc=1; fi
 
 # KUL_FS_multiparc.sh -- whether multiparc runs comes from -t
+# fs_engine: the FreeSurfer reconstruction it runs (KUL_FS_multiparc.sh -E):
+#   clinical (default, recon-all-clinical), recon-all, fastsurfer, or volume (volume-only, no surfaces).
+# use_fastsurfer: 1 is the older key and still means fs_engine: fastsurfer.
+fs_engine=$(KUL_read_config "$_cfg_d/run_multiparc.txt" fs_engine clinical)
+# A study config from before fs_engine existed (use_fastsurfer only) made its subjects with
+# classic recon-all: keep that for its new subjects, so a cohort does not silently mix engines.
+if [ -z "${cfg_override[fs_engine]+x}" ] && [ -f "$_cfg_d/run_multiparc.txt" ] \
+   && ! grep -qE "^[[:space:]]*fs_engine:" "$_cfg_d/run_multiparc.txt" \
+   && grep -qE "^[[:space:]]*use_fastsurfer:" "$_cfg_d/run_multiparc.txt"; then
+    fs_engine=recon-all
+    echo "NOTE: $_cfg_d/run_multiparc.txt predates fs_engine (it has use_fastsurfer only): using" >&2
+    echo "      fs_engine: recon-all, as this study's earlier subjects. Add 'fs_engine: clinical' to it" >&2
+    echo "      to switch the study to recon-all-clinical (it would then mix engines across subjects)." >&2
+fi
 use_fastsurfer=$(KUL_read_config "$_cfg_d/run_multiparc.txt" use_fastsurfer 0)
+[ "$use_fastsurfer" = "1" ] && fs_engine=fastsurfer
+case "$fs_engine" in
+    clinical|recon-all|fastsurfer|volume) ;;
+    *) echo >&2
+       echo "ERROR: fs_engine in study_config/run_multiparc.txt must be clinical, recon-all, fastsurfer or volume (got '$fs_engine')." >&2
+       echo >&2
+       exit 2 ;;
+esac
 
 # KUL_karawun_prepare.sh -- the 1/2/3 case mapping is derived from -t
 do_karawun=$(KUL_read_config              "$_cfg_d/run_karawun.txt" do_karawun              1)
@@ -576,6 +609,13 @@ if [ "$fmri_engine" != "spm" ] && [ "$fmri_engine" != "nilearn" ]; then
 fi
 echo " fMRI GLM engine set to: $fmri_engine"
 
+if [ "$dwi_mtnormalise" != "0" ] && [ "$dwi_mtnormalise" != "1" ]; then
+	echo
+	echo "ERROR: mtnormalise in study_config/${dwiprep_config_file} must be 0 or 1 (got '$dwi_mtnormalise')." >&2
+	echo
+	exit 2
+fi
+
 
 # Pre-flight check of the -D dwiprep config: catch a lore_sd env
 # misconfiguration here, before fmriprep/dwiprep are launched, instead of
@@ -601,6 +641,25 @@ if [ $export_only -eq 0 ]; then
         conda env list 2>/dev/null | tail -n +3 | awk '{print "    "$1}' >&2
         echo
         exit 2
+    fi
+    # mtnormalise needs the dhollander 3-tissue outputs, and FWT must then track on them.
+    # LoRE-SD is not compatible: its ODF has the same size in every voxel (l=0 fixed) and
+    # no separate tissue compartments, so there is nothing to normalise -- and with lore_sd
+    # in the config, FWT would otherwise track on the LoRE-SD ODF.
+    if [ "$dwi_mtnormalise" = "1" ]; then
+        if [[ "$dwiprep_options_check" != *"dhollander"* ]] || [[ "$dwiprep_options_check" == *"lore_sd"* ]]; then
+            echo
+            echo "ERROR: mtnormalise is 1 (study_config/${dwiprep_config_file} or -x), which needs dwiprep_options with dhollander and without lore_sd (got '$(echo $dwiprep_options_check)')." >&2
+            echo "  mtnormalise does not apply to LoRE-SD (or tax/tournier). Set mtnormalise: 0, or use dwiprep_options: dhollander." >&2
+            echo
+            exit 2
+        fi
+        if [ "$fwt_rfa_modulated_fod" = "1" ]; then
+            echo
+            echo "ERROR: mtnormalise and fwt_rfa_modulated_fod are both 1, and both choose the FOD FWT tracks on; set one of them to 0." >&2
+            echo
+            exit 2
+        fi
     fi
 fi
 
@@ -1179,6 +1238,11 @@ except Exception:
     _render_par=${KUL_RENDER_PAR:-3}
     [ "$_render_par" -lt 1 ] 2>/dev/null && _render_par=1
     mrview_threads=$(( ncpu / _render_par ))
+    # Time limit of one mrview capture (all slices of one orientation). 10 min was cut
+    # off on a slower, loaded host for the Associative group render, which loads up to
+    # 24 bundles in one mrview, so that render gets twice as long. Both are seconds.
+    _render_timeout=${KUL_RENDER_TIMEOUT:-600}
+    _render_timeout_assoc=${KUL_RENDER_TIMEOUT_ASSOC:-1200}
     [ $mrview_threads -lt 1 ] && mrview_threads=1
     echo "Render parallelism: $_render_par concurrent mrview, $mrview_threads Mesa thread(s) each"
 
@@ -1323,14 +1387,38 @@ except Exception:
         printf '%-8s %-48s %s\n' "$1" "$2" "$3" >> "$_pacs_fail_file"
     }
 
+    # A DICOM series counts as done only when its conversion finished. Skipping on
+    # "some .dcm exists" let a conversion that failed or was killed half-way leave a
+    # partial series that every later run reported as "already exist" and never
+    # redid. _run_nii2dcm now writes a marker on success (kept in the PACS log dir,
+    # never inside the DICOM folder, which is what goes to PACS) and on failure
+    # removes the marker and the partial series.
+    #   $1 dicom dir
+    _dcm_marker() {
+        local rel="${1#$globalresultsdir/}"
+        echo "$_pacs_logdir/done/${rel//\//__}.done"
+    }
+    #   $1 dicom dir   $2 expected .dcm count (one per screenshot), for series made
+    #   before the markers existed; such a series counts as done only if complete
+    _dcm_series_done() {
+        local n
+        n=$(ls "$1"/*.dcm 2>/dev/null | wc -l)
+        [ "$n" -gt 0 ] || return 1
+        [ -f "$(_dcm_marker "$1")" ] && return 0
+        [ -n "$2" ] && [ "$2" -gt 0 ] && [ "$n" -eq "$2" ] && {
+            mkdir -p "$_pacs_logdir/done" && touch "$(_dcm_marker "$1")"; return 0; }
+        return 1
+    }
+
     # Run one mrview capture and verify it produced what it should.
     #   $1 slot   $2 png_dir   $3 expected PNG count   $4 label   $5 mrview args
+    #   $6 time limit in seconds (optional; default _render_timeout)
     # Returns 0 only if mrview exited cleanly AND the full slice count landed.
     # A short render is retried once from scratch; previously any single PNG
     # counted as "done", so a run killed by the timeout left a truncated series
     # that every later run skipped.
     _mrview_capture() {
-        local slot="$1" png_dir="$2" expected="$3" label="$4" args="$5"
+        local slot="$1" png_dir="$2" expected="$3" label="$4" args="$5" tlimit="${6:-$_render_timeout}"
         local attempt rc got logf mtmp
         logf="$_pacs_logdir/${label}.log"
         for attempt in 1 2; do
@@ -1346,7 +1434,7 @@ except Exception:
             # TMPDIR gives each render its own key, so they cannot collide and
             # nothing is left behind for the next run to trip over.
             mtmp=$(mktemp -d "${TMPDIR:-/tmp}/kul_mrview_XXXXXX")
-            eval "$_mrview_env TMPDIR=$mtmp LP_NUM_THREADS=$mrview_threads timeout -k 30 600 \
+            eval "$_mrview_env TMPDIR=$mtmp LP_NUM_THREADS=$mrview_threads timeout -k 30 ${tlimit} \
                 xvfb-run -a -n $(( _xvfb_base + slot )) -e /dev/stderr \
                 --server-args=\"-screen 0 ${mrview_resolution}x${mrview_resolution}x24\" \
                 $_mrview_bin $args" >>"$logf" 2>&1
@@ -1356,6 +1444,8 @@ except Exception:
             if [ $rc -eq 0 ] && [ "$got" -eq "$expected" ]; then
                 return 0
             fi
+            [ $rc -eq 124 ] || [ $rc -eq 137 ] && \
+                echo "WARNING: ${label} hit the ${tlimit} s render limit (raise KUL_RENDER_TIMEOUT / KUL_RENDER_TIMEOUT_ASSOC on a slow or loaded host)"
             echo "WARNING: ${label} rendered ${got}/${expected} PNGs (mrview exit ${rc}), attempt ${attempt}/2"
             if [ $attempt -lt 2 ]; then
                 rm -rf "$png_dir"
@@ -1482,13 +1572,21 @@ print(f'{lo:g},{hi:g}')
     _run_nii2dcm() {
         local label="$1"; shift
         local logf="$_pacs_logdir/${label}.dcm.log"
-        local rc
+        local rc dcmdir="${@: -1}" marker
+        marker=$(_dcm_marker "$dcmdir")
+        rm -f "$marker"
         # Status captured directly, not after an `if`: a false `if` with no
         # `else` yields 0, so reading $? there reported every failure as "exit 0".
         "$_nii2dcm_py" "$_nii2dcm_script" "$@" >>"$logf" 2>&1
         rc=$?
-        [ $rc -eq 0 ] && return 0
-        echo "WARNING: KUL_nii2dcm.py failed for ${label} (exit ${rc}) — see ${logf}"
+        if [ $rc -eq 0 ] && [ -n "$(ls "$dcmdir"/*.dcm 2>/dev/null | head -1)" ]; then
+            mkdir -p "$_pacs_logdir/done" && touch "$marker"
+            return 0
+        fi
+        [ $rc -eq 0 ] && rc=1   # "succeeded" without writing a single DICOM
+        # no half-written series left behind for the next run to mistake for a finished one
+        rm -rf "$dcmdir"
+        echo "WARNING: KUL_nii2dcm.py failed for ${label} (exit ${rc}) — see ${logf}; partial series removed, a re-run redoes it"
         _pacs_note_fail "convert" "$label" "KUL_nii2dcm.py exit ${rc} — see ${logf}"
         return $rc
     }
@@ -1652,7 +1750,7 @@ print(f'{lo:g},{hi:g}')
                 fi
                 snum=$(_pacs_series_number "map:${_ulsuffix}:$spmname" "$orient")
                 _nopt=""; [ -n "$snum" ] && _nopt="-n $snum"
-                if [ -n "$(ls "$dcmdir"/*.dcm 2>/dev/null | head -1)" ]; then
+                if _dcm_series_done "$dcmdir" "$(ls "$png_dir"/*.png 2>/dev/null | wc -l)"; then
                     echo "Skipping DICOMs for ${dcm_label}_${orient} (already exist)"
                 else
                     mkdir -p "$dcmdir"
@@ -1700,6 +1798,8 @@ print(f'{lo:g},{hi:g}')
                     fi
                     let "i+=1"
                 done
+                local tlimit=$_render_timeout
+                [ "$tractname" = "Associative" ] && tlimit=$_render_timeout_assoc
                 _mrview_capture "$slot" "$png_dir" "$underlay_slices" "${tractname}_${orient}" \
                     "-size $mrview_resolution,$mrview_resolution \
                     -load $underlay -mode 1 -plane $plane \
@@ -1739,7 +1839,7 @@ print(f'{lo:g},{hi:g}')
                 fi
                 snum=$(_pacs_series_number "tract:${_ulsuffix}:$tractname" "$orient")
                 _nopt=""; [ -n "$snum" ] && _nopt="-n $snum"
-                if [ -n "$(ls "$dcmdir"/*.dcm 2>/dev/null | head -1)" ]; then
+                if _dcm_series_done "$dcmdir" "$(ls "$png_dir"/*.png 2>/dev/null | wc -l)"; then
                     echo "Skipping DICOMs for ${tractname}_${orient} (already exist)"
                 else
                     mkdir -p "$dcmdir"
@@ -2272,7 +2372,7 @@ print(f'{lo:g},{hi:g}')
             _qsnum=$(_pacs_series_number "quant:$_qname" "NONE")
             _qnopt=""; [ -n "$_qsnum" ] && _qnopt="-n $_qsnum"
             _qdir="$_quant_dcm_root/$_qname"
-            if [ -n "$(ls "$_qdir"/*.dcm 2>/dev/null | head -1)" ]; then
+            if _dcm_series_done "$_qdir" ""; then
                 # Series written before KUL_nii2dcm.py squared the in-plane
                 # pixels (2026-11-13) carry the map's own non-square grid
                 # (e.g. 0.9 x 0.833 mm): no MPR on Agfa, and stretched in mrview,
@@ -2407,6 +2507,37 @@ function KUL_check_redo {
             if [[ "$answ" == "y" ]]; then
                 rm -f ${cwd}/KUL_LOG/sub-${participant}_VBG.log >/dev/null 2>&1
                 rm -fr $vbg_dir/* >/dev/null 2>&1
+            fi
+        fi
+
+        # Step 9b — multiparc (types 4, 5, 6: FreeSurfer + atlases without VBG;
+        # same condition as KUL_run_multiparc)
+        #
+        # Two levels, as for DSC. The atlases (Lausanne, HCPMMP1, thalamus,
+        # brainstem, hippocampus/amygdala, hypothalamus) take about an hour on top
+        # of a finished reconstruction. The reconstruction itself is the expensive
+        # part, and only worth redoing when it is wrong or the engine has changed.
+        if [ $multiparc -gt 0 ] && [ $vbg -eq 0 ] && [ $fwt -eq 1 ]; then
+            _mp_subj_dir=${cwd}/BIDS/derivatives/freesurfer/sub-${participant}
+            read -p "Redo: multiparc (FreeSurfer parcellations)? (y/n) " answ
+            if [[ "$answ" == "y" ]]; then
+                rm -f ${cwd}/KUL_LOG/sub-${participant}_multiparc.done >/dev/null 2>&1
+                rm -f ${_mp_subj_dir}/scripts/multiscale_parc.done >/dev/null 2>&1
+                if [ -f ${_mp_subj_dir}/scripts/volume_multiparc.done ] || [ -d ${_mp_subj_dir}/mri/volume_work ]; then
+                    # volume-only (fs_engine: volume): its steps skip on existing outputs, so
+                    # there is no atlases-only redo; it is redone whole (about 1 h)
+                    echo "    existing parcellation is volume-only (fs_engine: volume): it is redone whole (fs_engine now: ${fs_engine})"
+                    rm -rf ${_mp_subj_dir} >/dev/null 2>&1
+                else
+                    _mp_engine_now="none yet"
+                    [ -f ${_mp_subj_dir}/scripts/recon-all.done ] && _mp_engine_now="recon-all or FastSurfer"
+                    [ -f ${_mp_subj_dir}/scripts/recon-all-clinical.done ] && _mp_engine_now="recon-all-clinical"
+                    read -p "  Also redo the reconstruction itself (existing: ${_mp_engine_now}; fs_engine now: ${fs_engine})? Slow; say n to keep it and only redo the atlases. (y/n) " answ
+                    if [[ "$answ" == "y" ]]; then
+                        rm -rf ${_mp_subj_dir} >/dev/null 2>&1
+                    fi
+                fi
+                echo "    FWT uses these parcellations: answer y to 'Redo: KUL_FWT?' below to track on the new ones."
             fi
         fi
 
@@ -3126,11 +3257,24 @@ function KUL_run_dwiprep {
                 KUL_LOG/sub-${participant}_run_dwiprep.txt
             sed -i "s/^rev_phase_for_topup_only:.*/rev_phase_for_topup_only: ${_dwi_revonly}/" \
                 KUL_LOG/sub-${participant}_run_dwiprep.txt
+            # The value in effect for this run (config, or -x mtnormalise=...), so that
+            # KUL_preproc_all.sh passes -N to KUL_dwiprep.sh; appended for configs that
+            # predate the key.
+            if grep -qE "^mtnormalise:" KUL_LOG/sub-${participant}_run_dwiprep.txt; then
+                sed -i "s/^mtnormalise:.*/mtnormalise: ${dwi_mtnormalise}/" KUL_LOG/sub-${participant}_run_dwiprep.txt
+            else
+                echo "mtnormalise: ${dwi_mtnormalise}" >> KUL_LOG/sub-${participant}_run_dwiprep.txt
+            fi
             
             KUL_preproc_all.sh -e -c KUL_LOG/sub-${participant}_run_dwiprep.txt 
             
         else
             echo "Dwiprep already done"
+            if [ "$dwi_mtnormalise" = "1" ] && [ ! -f dwiprep/sub-${participant}/sub-${participant}/response/dhollander_wmfod_norm.mif ]; then
+                echo "WARNING: mtnormalise is on, but dwiprep was done without it, so there is no normalised FOD and" >&2
+                echo "         dwiprep_anat/FWT will stop. To add it without redoing the preprocessing, delete" >&2
+                echo "         dwiprep/sub-${participant}/dwiprep_is_done.log and rerun: KUL_dwiprep.sh skips the steps already done." >&2
+            fi
         fi
     fi
 }
@@ -3385,6 +3529,23 @@ function KUL_run_VBG {
 
         else
             echo "KUL_VBG has already run"
+            # VBG -P 5 (recon-all-clinical) subjects made before 2026-12-16 have a cerebrum-only
+            # brainmask/brain/norm.mgz; complete both copies (VBG's own and the derivatives one
+            # KUL_FWT reads), as KUL_run_multiparc does for types 4-6.
+            local _sd _vbg_patched=0
+            for _sd in "$vbg_dir/output_VBG/sub-${participant}_FS_output/sub-${participant}" \
+                       "${cwd}/BIDS/derivatives/freesurfer/sub-${participant}"; do
+                if [ -f "${_sd}/scripts/recon-all-clinical.done" ] && [ ! -f "${_sd}/mri/brainmask.cerebrum.mgz" ]; then
+                    echo "recon-all-clinical (VBG -P 5) subject with the cerebrum-only brain mask: completing ${_sd}"
+                    source "${kul_main_dir}/share/fs_clinical/KUL_recon_all_clinical_finish.sh"
+                    KUL_recon_all_clinical_fullbrain "${_sd}" || { kul_echo "ERROR: could not complete the brain mask of ${_sd}"; return 1; }
+                    _vbg_patched=1
+                fi
+            done
+            if [ $_vbg_patched -eq 1 ] && [ -f KUL_LOG/sub-${participant}_FWT.done ]; then
+                echo "WARNING: FWT for sub-${participant} was made with the cerebrum-only brain mask as its tracking mask, so" >&2
+                echo "         bundles through the brainstem/cerebellum (CST, ML, DRT, CPCT, ...) are clipped. Redo FWT (-r)." >&2
+            fi
         fi
 
     fi
@@ -3393,24 +3554,39 @@ function KUL_run_VBG {
 
 function KUL_run_multiparc {
     # Types 4, 5, 6: no VBG, but FWT still needs aparc+aseg and multiparc output.
-    # Calls KUL_FS_multiparc.sh which handles recon-all (or FastSurfer with -X)
+    # Calls KUL_FS_multiparc.sh which handles the reconstruction (fs_engine:
+    # recon-all-clinical by default, or recon-all or FastSurfer)
     # then adds Lausanne2018 x5, Glasser, thalamic, and brainstem parcellations.
     if [ $vbg -gt 0 ] || [ $fwt -eq 0 ]; then
         return 0
     fi
 
+    # recon-all-clinical subjects made before 2026-12-16 have a cerebrum-only
+    # brainmask/brain/norm.mgz (no brainstem, no cerebellum). KUL_FS_multiparc.sh
+    # completes it and remakes the brainstem/thalamus segmentations made on it.
+    _mp_sd=${cwd}/BIDS/derivatives/freesurfer/sub-${participant}
+    if [ -f KUL_LOG/sub-${participant}_multiparc.done ] && [ -f ${_mp_sd}/scripts/recon-all-clinical.done ] \
+       && [ ! -f ${_mp_sd}/mri/brainmask.cerebrum.mgz ]; then
+        echo "recon-all-clinical subject with the cerebrum-only brain mask: re-running KUL_FS_multiparc to complete it"
+        rm -f KUL_LOG/sub-${participant}_multiparc.done
+        if [ -f KUL_LOG/sub-${participant}_FWT.done ]; then
+            echo "WARNING: FWT for sub-${participant} was made with that brain mask as its tracking mask, so bundles" >&2
+            echo "         through the brainstem/cerebellum (CST, ML, DRT, CPCT, ...) are clipped. Redo FWT (-r)." >&2
+        fi
+    fi
+
     if [ $multiparc -gt 0 ] && [ ! -f KUL_LOG/sub-${participant}_multiparc.done ]; then
 
         _fs_multiparc="${kul_main_dir}/KUL_FS_multiparc.sh"
-        _fastsurfer_flag=""
-        [ $use_fastsurfer -eq 1 ] && _fastsurfer_flag="-X"
 
+        # -E: the reconstruction engine (fs_engine in run_multiparc.txt). A subject
+        # that already has a finished reconstruction keeps it, whatever the engine.
         task_in="${_fs_multiparc} \
             -s sub-${participant} \
             -f ${cwd}/BIDS/derivatives/freesurfer \
             -i ${T1w[0]} \
-            -n ${ncpu} ${_fastsurfer_flag}"
-        KUL_task_exec $verbose_level "KUL_FS_multiparc (recon-all + parcellation)" "09_multiparc" || { kul_echo "KUL_FS_multiparc failed — NOT writing multiparc.done"; return 1; }
+            -n ${ncpu} -E ${fs_engine}"
+        KUL_task_exec $verbose_level "KUL_FS_multiparc (${fs_engine} + parcellation)" "09_multiparc" || { kul_echo "KUL_FS_multiparc failed — NOT writing multiparc.done"; return 1; }
 
         touch KUL_LOG/sub-${participant}_multiparc.done
 
@@ -3442,13 +3618,20 @@ function KUL_run_FWT {
             fi
             _fs_scale3="$(dirname $_fs_apas)/lausanne2018.scale3+aseg.mgz"
 
+            # mtnormalise in the -D config: VOIs check up front that the normalised FOD is there
+            _fwt_voi_opts=""
+            [ "$dwi_mtnormalise" = "1" ] && _fwt_voi_opts="-N"
             task_in="KUL_FWT_make_VOIs.sh -p ${participant} \
             -F ${_fs_apas} \
             -c $cwd/study_config/${config} \
             -d $cwd/dwiprep/sub-${participant}/sub-${participant} \
             -o $kulderivativesdir/sub-${participant}/FWT \
+            ${_fwt_voi_opts} \
             -n $ncpu"
-            KUL_task_exec $verbose_level "KUL_FWT voi generation" "12_FWTvoi" || { kul_echo "FWT VOI generation failed — NOT writing FWT.done"; return 1; }
+            # VOIs exits 1 when any bundle's VOIs failed; TCKs then tracks the complete bundles
+            # and skips (and lists) the others. FWT.done is only written when both succeed.
+            _fwt_voi_ok=1
+            KUL_task_exec $verbose_level "KUL_FWT voi generation" "12_FWTvoi" || { kul_echo "ERROR: FWT VOI generation failed for at least one bundle (see its log); tracking the complete ones; FWT.done will NOT be written"; _fwt_voi_ok=0; }
 
             KUL_activate_conda_env ${scilpy}
             # Built from study_config/run_fwt.txt.
@@ -3457,7 +3640,17 @@ function KUL_run_FWT {
             [ "$fwt_rfa_modulated_fod"   = "1" ] && _fwt_opts="${_fwt_opts} -U"
             [ "$fwt_tractometry"         = "1" ] && _fwt_opts="${_fwt_opts} -Q"
             [ "$fwt_reordered_filtering" = "1" ] && _fwt_opts="${_fwt_opts} -R"
+            [ "$fwt_seeding"     = "default" ] && _fwt_opts="${_fwt_opts} -D"
             [ -n "$fwt_cutoff" ]                 && _fwt_opts="${_fwt_opts} -X ${fwt_cutoff}"
+            # from the -D config, not run_fwt.txt: one switch for the whole dMRI workflow
+            [ "$dwi_mtnormalise"         = "1" ] && _fwt_opts="${_fwt_opts} -N"
+            # live view: REPORT/ points at the FWT report while it is being rebuilt bundle by
+            # bundle; replaced by a real copy once FWT is done (see below)
+            if [ "$fwt_screenshots" = "1" ]; then
+                mkdir -p REPORT
+                ln -sfn "$kulderivativesdir/sub-${participant}/FWT/sub-${participant}_TCKs_output/sub-${participant}_FWT_report.html" \
+                    "REPORT/sub-${participant}_06_Tract_report.html"
+            fi
             task_in="KUL_FWT_make_TCKs.sh -p ${participant} \
             -F ${_fs_apas} \
             -c $cwd/study_config/${config} \
@@ -3465,12 +3658,19 @@ function KUL_run_FWT {
             -o $kulderivativesdir/sub-${participant}/FWT \
             ${_fwt_opts} \
             -n $ncpu"
-            KUL_task_exec $verbose_level "KUL_FWT tract generation" "12_FWTtck" || { kul_echo "FWT tract generation failed — NOT writing FWT.done"; return 1; }
+            KUL_task_exec $verbose_level "KUL_FWT tract generation" "12_FWTtck" || { kul_echo "FWT tract generation failed (or skipped bundles) — NOT writing FWT.done"; return 1; }
+            [ $_fwt_voi_ok -eq 1 ] || return 1
 
             touch KUL_LOG/sub-${participant}_FWT.done
 
         else
             echo "FWT already done"
+            # FWT done before mtnormalise was switched on tracked on the unnormalised FOD
+            _norm_fod=dwiprep/sub-${participant}/sub-${participant}/response/dhollander_wmfod_norm_reg2T1w.mif
+            if [ "$dwi_mtnormalise" = "1" ] && { [ ! -f $_norm_fod ] || [ $_norm_fod -nt KUL_LOG/sub-${participant}_FWT.done ]; }; then
+                echo "WARNING: mtnormalise is on, but FWT was done before the normalised FOD existed, so it tracked on the" >&2
+                echo "         unnormalised one. Redo FWT (-r) to track on the normalised FOD." >&2
+            fi
         fi
 
         # Always sync FWT output to RESULTS/Tracto so re-runs and new bundles are picked up.
@@ -3500,44 +3700,20 @@ function KUL_run_FWT {
         pdfunite $kulderivativesdir/sub-${participant}/FWT/sub-${participant}_TCKs_output/*_output/Screenshots/*fin_BT_iFOD2_inMNI_screenshot2_niGB.pdf $globalresultsdir/Tracto/Tracts_Summary.pdf 2>/dev/null || true
         cp -f $globalresultsdir/Tracto/Tracts_Summary.pdf REPORT/sub-${participant}_06_Tract_Summary.pdf 2>/dev/null || true
 
-        # Surface the -Q tractometry output, which otherwise never leaves KUL_compute.
-        # KUL_FWT writes the per-bundle spider report into <bundle>_output/QQ/, and
-        # nothing above copies it out: the loop takes only .tck and _fin_map, and
-        # RESULTS/Tracto is wiped at the top of this block, so hand-placed copies
-        # would not survive a re-run either.
-        #
-        # The .html alone, deliberately: it already renders every along-tract
-        # profile that the sibling *_scores_*_plot.pdf files show, the spider PDF's
-        # content as its interactive tower, and (since the connectivity table was
-        # added to it) the endpoint parcel pairs that the connectivity PNG/CSV
-        # encoded. It is fully self-contained -- inline SVG and JS, no external
-        # assets -- so it survives being copied away from its QQ directory.
-        #
-        # These appear only once the whole subject's FWT run is done
-        # (KUL_FWT_bundle_spider_plot.py runs after every bundle, since it
-        # normalizes each metric across bundles), so a partial run copies nothing
-        # and a later re-run picks them all up.
+        # The FWT bundle report (KUL_FWT_bundle_report.py, written with -S): every bundle's
+        # screenshots, status and streamline count, plus (with -Q) its embedded tractometry
+        # spider page, in one self-contained .html. While FWT runs, REPORT/ holds a symlink
+        # to the live report (made just before KUL_FWT_make_TCKs.sh, so it can be watched
+        # as the bundles come in); here it becomes a real copy, which survives REPORT/
+        # being copied or sent on. It used to go to REPORT/sub-*_06_Tract_QQ/ next to
+        # nested copies of the spider pages, which it no longer needs.
         _qq_src="$kulderivativesdir/sub-${participant}/FWT/sub-${participant}_TCKs_output"
-        _qq_dst="REPORT/sub-${participant}_06_Tract_QQ"
-        # The screenshot contact sheet (KUL_FWT_bundle_report.py) embeds each
-        # bundle's spider page via <iframe src="<bundle>_output/QQ/<file>.html">
-        # (a relative path from the report's own directory, not a bare filename --
-        # a bare filename 404s at the report's original TCKs_output location,
-        # where the report and each bundle's QQ page are NOT siblings). So the
-        # copy here has to mirror that same <bundle>_output/QQ/ nesting under
-        # $_qq_dst, not flatten everything into one directory, or the copied
-        # report's iframes point at paths that don't exist in the copy.
-        if compgen -G "${_qq_src}/*_output/QQ/*spider3d*.html" > /dev/null 2>&1 || \
-           compgen -G "${_qq_src}/sub-${participant}*_FWT_report.html" > /dev/null 2>&1; then
-            mkdir -p "$_qq_dst"
-            for _spider_src in "${_qq_src}"/*_output/QQ/*spider3d*.html; do
-                [ -f "$_spider_src" ] || continue
-                _bundle_outdir=$(basename "$(dirname "$(dirname "$_spider_src")")")
-                mkdir -p "$_qq_dst/${_bundle_outdir}/QQ"
-                cp -f "$_spider_src" "$_qq_dst/${_bundle_outdir}/QQ/"
-            done
-            cp -f "${_qq_src}"/sub-${participant}*_FWT_report.html "$_qq_dst/" 2>/dev/null || true
-            echo "  tractometry (QQ) reports copied to $_qq_dst"
+        _fwt_report_src="${_qq_src}/sub-${participant}_FWT_report.html"
+        _fwt_report_dst="REPORT/sub-${participant}_06_Tract_report.html"
+        rm -rf "REPORT/sub-${participant}_06_Tract_QQ"
+        if [ -f "$_fwt_report_src" ]; then
+            rm -f "$_fwt_report_dst"
+            cp -f "$_fwt_report_src" "$_fwt_report_dst" && echo "  FWT bundle report copied to $_fwt_report_dst"
         fi
 
         # Collect the .trk copies KUL_FWT_make_TCKs.sh writes next to each .tck
@@ -3761,8 +3937,15 @@ function KUL_run_dsc {
 function KUL_run_dwiprep_anat {
 
     dwi_anat_check=${cwd}/KUL_LOG/sub-${participant}_dwiprep_anat.done
-    if [ ! -f $dwi_anat_check ]; then
+    # With mtnormalise switched on after dwiprep_anat already ran, run it again with -N:
+    # KUL_dwiprep_anat.sh then only brings the normalised WM FOD to the T1w.
+    _anat_norm_missing=0
+    if [ "$dwi_mtnormalise" = "1" ] && [ ! -f ${cwd}/dwiprep/sub-${participant}/sub-${participant}/response/dhollander_wmfod_norm_reg2T1w.mif ]; then
+        _anat_norm_missing=1
+    fi
+    if [ ! -f $dwi_anat_check ] || [ $_anat_norm_missing -eq 1 ]; then
         task_in="KUL_dwiprep_anat.sh -p $participant -n $ncpu"
+        [ "$dwi_mtnormalise" = "1" ] && task_in="${task_in} -N"
         KUL_task_exec $verbose_level "KUL_dwiprep_anat" "11_dwiprep_anat" || { kul_echo "KUL_dwiprep_anat failed — NOT writing dwiprep_anat.done"; return 1; }
 
         touch $dwi_anat_check
@@ -4156,8 +4339,8 @@ if [ $results -eq 0 ]; then
     echo "        $globalresultsdir/"
     echo "          Anat/  SPM/  Melodic/  Tracto/ (.tck)  TRK/ (.trk, freeview)"
     echo "        REPORT/"
-    echo "          sub-${participant}_06_Tract_QQ/    one HTML per bundle, plus"
-    echo "          sub-${participant}_FWT_report.html  all bundle screenshots in one page"
+    echo "          sub-${participant}_06_Tract_report.html  every bundle (screenshots, status,"
+    echo "                                              streamline counts, tractometry) in one page"
     echo "      The fMRI/tract thresholds used for PACS export are only"
     echo "      computed when you run -F or -R below (auto = max/3 per"
     echo "      map, or interactively/-T if you override) - this review"

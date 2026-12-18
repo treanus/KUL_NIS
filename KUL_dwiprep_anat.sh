@@ -50,6 +50,10 @@ Optional arguments:
      -n:  number of cpu for parallelisation
      -m:  specify the dwi2mask method (1=hdbet, 2=b02template-ants, 3=legacy, 4=synthstrip; default=3)
      -v:  show output from mrtrix commands
+     -N:  also bring the mtnormalise'd WM FOD from KUL_dwiprep.sh -N to the T1w:
+          response/dhollander_wmfod_norm.mif -> response/dhollander_wmfod_norm_reg2T1w.mif
+          (same rigid transform as dhollander_wmfod_reg2T1w.mif, which is still made).
+          Stops with an error if KUL_dwiprep.sh was not run with -N.
 
 
 USAGE
@@ -65,6 +69,7 @@ ncpu=6
 silent=1
 mT1w=0
 dwi2mask_method=3
+mtnorm=0
 
 # Set required options
 p_flag=0
@@ -76,7 +81,7 @@ if [ "$#" -lt 1 ]; then
 
 else
 
-    while getopts "p:n:s:m:vMh" OPT; do
+    while getopts "p:n:s:m:vMNh" OPT; do
 
         case $OPT in
         p) #participant
@@ -95,6 +100,9 @@ else
         ;;
         M) #mean
             mT1w=1
+        ;;
+        N) #also transform the mtnormalise'd WM FOD (KUL_dwiprep.sh -N)
+            mtnorm=1
         ;;
         v) #verbose
             silent=0
@@ -708,6 +716,42 @@ for i in `seq 0 $(($num_sessions_dwi-1))`; do
         touch $check_touch
 
 
+    fi
+
+    # free-water eliminated DTI (KUL_dwiprep.sh, qa/fwe/): same rigid transform as the
+    # tensor. The maps are on dwi_preproced.mif's grid, so the result shares the grid of
+    # qa/fa_reg2T1w.nii.gz (KUL_FWT -Q samples them together). Outside the
+    # dwiprep_anat_is_done check, like -N below: the FWE maps may only appear on a later
+    # KUL_dwiprep.sh run (a failed fit is retried). Redone when the source is newer.
+    if [ -f qa/fwe/fwe_FA.nii.gz ]; then
+        for _m in f FA MD AD RD; do
+            if [ -f qa/fwe/fwe_${_m}.nii.gz ] && { [ ! -f qa/fwe/fwe_${_m}_reg2T1w.nii.gz ] \
+                    || [ qa/fwe/fwe_${_m}.nii.gz -nt qa/fwe/fwe_${_m}_reg2T1w.nii.gz ]; }; then
+                mrtransform qa/fwe/fwe_${_m}.nii.gz -linear dwi_reg/rigid_out0GenericAffine_mrtrix.txt \
+                    qa/fwe/fwe_${_m}_reg2T1w.nii.gz -nthreads $ncpu -force \
+                    || { echo "ERROR: mrtransform of qa/fwe/fwe_${_m}.nii.gz to the T1w failed"; rm -f qa/fwe/fwe_${_m}_reg2T1w.nii.gz; exit 1; }
+            fi
+        done
+    fi
+
+    # -N: the mtnormalise'd WM FOD (KUL_dwiprep.sh -N), with the same rigid transform.
+    # Outside the dwiprep_anat_is_done check (and the reg2T1w-mask check inside it) on
+    # purpose: -N may be added on a later run of a subject that is already done.
+    # Redone when the source is newer.
+    if [ $mtnorm -eq 1 ]; then
+        if [ ! -f response/dhollander_wmfod_norm.mif ]; then
+            echo "ERROR: -N was given, but response/dhollander_wmfod_norm.mif does not exist."
+            echo "       Run KUL_dwiprep.sh with -N first (it skips the steps already done)."
+            exit 1
+        fi
+        if [ ! -f response/dhollander_wmfod_norm_reg2T1w.mif ] || [ response/dhollander_wmfod_norm.mif -nt response/dhollander_wmfod_norm_reg2T1w.mif ]; then
+            kul_echo " transforming the mtnormalise'd WM FOD to the T1w (-N)..."
+            mrtransform response/dhollander_wmfod_norm.mif -linear dwi_reg/rigid_out0GenericAffine_mrtrix.txt \
+                response/dhollander_wmfod_norm_reg2T1w.mif -reorient_fod yes -nthreads $ncpu -force \
+                || { echo "ERROR: mrtransform of response/dhollander_wmfod_norm.mif failed (-N)"; exit 1; }
+        else
+            kul_echo " mtnormalise'd WM FOD already in T1w space, skipping..."
+        fi
     fi
 
 done

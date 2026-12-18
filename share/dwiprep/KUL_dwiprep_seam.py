@@ -17,15 +17,21 @@ What it does, per phase-encoding group (volumes sharing the same pe-table row; a
        dip >= GATE_FLAG                    -> pass through (group untouched)
   2. Correct: smooth in-plane gain (normalised-convolution, sigma 6 voxels) estimated on the group's mean DWI parenchyma
      (CSF blended in with K_CSF = 1.0), divided out of the seam slice of every volume in the group.
-  The whole step is skipped unless MultibandAccelerationFactor == 2 in the header (the seam position N/2 is a property of MB=2).
+  The whole step is skipped unless MultibandAccelerationFactor >= 2 in the header.
   b0 slice alternation (seen in a single-b0 acquisition) is only DETECTED and reported (b0_alt > 0.08); it is not corrected.
 
-usage: KUL_dwiprep_seam.py <in.mif> <out.mif> <qc_dir> [--force-mb2] [--dry]
+MB > 2 (EXPERIMENTAL, not validated): an MB=M acquisition has M bands of N/M slices and M-1 interfaces between them,
+  at slices k*N/M (k = 1..M-1). Each interface is screened exactly as the MB=2 seam is (candidates {b-1, b}, same gates)
+  and reported in the QC. It is corrected only with --mbn (KUL_dwiprep.sh -z auto_mbn), with the same gain estimator
+  per interface; without --mbn an MB>2 series is screened only and never changed. MB=2 is unaffected by --mbn: it
+  takes exactly the validated path below (one seam at N/2).
+
+usage: KUL_dwiprep_seam.py <in.mif> <out.mif> <qc_dir> [--force-mb2] [--mbn] [--dry]
   out.mif is written only if at least one group was corrected.  stdout last line: SEAM_RESULT=corrected|pass|skipped
   qc_dir gets seam_gate.json and seam_gate.png.  Needs mrtrix3 on PATH, numpy, scipy, nibabel, matplotlib (optional).
-Same estimator as the validated KUL_reanalysis code/seam_qc/seam_correct.py and seam_gate.py (46-subject screen 13 Nov 2026).
+Same estimator as the validated study code it was ported from (46-subject screen, 13 Nov 2026).
 """
-import sys, os, json, shutil, subprocess, tempfile
+import sys, os, json, subprocess, tempfile
 import numpy as np
 import nibabel as nib
 from scipy import ndimage as ndi
@@ -97,7 +103,7 @@ def alternation(b0, dw, m):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     in_mif, out_mif, qcd = args[:3]
-    force_mb2, dry = '--force-mb2' in sys.argv, '--dry' in sys.argv
+    force_mb2, dry, mbn = '--force-mb2' in sys.argv, '--dry' in sys.argv, '--mbn' in sys.argv
     os.makedirs(qcd, exist_ok=True)
     qc = dict(input=in_mif, gate=dict(correct=GATE_CORRECT, flag=GATE_FLAG), groups=[], flags=[])
 
@@ -110,12 +116,27 @@ def main():
 
     mb = mrinfo(in_mif, '-property', 'MultibandAccelerationFactor')
     qc['MultibandAccelerationFactor'] = mb or None
-    if not force_mb2 and mb.split()[:1] != ['2']:
-        finish('skipped', f'MultibandAccelerationFactor={mb or "absent"}, the seam correction applies to MB=2 data only')
+    try:
+        mbf = 2 if force_mb2 else int(float(mb.split()[0]))
+    except (ValueError, IndexError):
+        mbf = 0
+    if mbf < 2:
+        finish('skipped', f'MultibandAccelerationFactor={mb or "absent"}, no band interfaces to screen')
     size = [int(x) for x in mrinfo(in_mif, '-size').split()]
     if len(size) != 4 or size[3] < 4:
         finish('skipped', f'not a 4D dwi series (size {size})')
     nz = size[2]; h = nz // 2
+    # band interfaces: MB=2 -> [N//2], the validated case, unchanged. MB=M -> k*N/M, k = 1..M-1.
+    if mbf == 2:
+        bounds = [h]
+    else:
+        if nz % mbf:
+            qc['flags'].append(f'{nz} slices is not a multiple of MB={mbf}: band interfaces rounded')
+        bounds = sorted({int(round(k * nz / mbf)) for k in range(1, mbf)})
+        bounds = [b for b in bounds if 2 <= b <= nz - 2]
+    correct_ok = (mbf == 2) or mbn
+    qc['MB'] = mbf; qc['band_interfaces'] = bounds
+    qc['mode'] = 'MB=2 (validated)' if mbf == 2 else ('MB>2 EXPERIMENTAL correction (--mbn)' if mbn else 'MB>2 screen only')
 
     with tempfile.TemporaryDirectory(prefix='seam_', dir=os.environ.get('MRTRIX_TMPFILE_DIR') or None) as tmp:
         run(['mrinfo', in_mif, '-export_grad_mrtrix', f'{tmp}/g.b'])
@@ -144,10 +165,6 @@ def main():
             dw = d[..., idw].mean(-1) if have_dwi else b0
             m, adc, par, csf = masks(b0, dw, have_dwi and len(i0) > 0)
             sel = par if par.sum() > 1000 else m
-            cand = {k: dip_at(allm, sel, k) for k in (h - 1, h)}
-            k = min(cand, key=cand.get)
-            dip = cand[k]
-            rec.update(seam_slice=int(k), dip_all=round(dip, 4), dip_candidates={str(a): round(b, 4) for a, b in cand.items()})
             if len(i0) and have_dwi:
                 a_amp = alternation(b0, dw, m)
                 rec['b0_alt'] = round(a_amp, 4)
@@ -155,29 +172,60 @@ def main():
                     qc['flags'].append(f'group {gi}: b0 slice alternation {a_amp:.3f} > {ALT_THR} (corrupted single b0? not corrected here)')
             if not have_dwi or len(i0) == 0:
                 qc['flags'].append(f'group {gi}: {"no DWI" if not have_dwi else "no b0"} volumes, gain estimated from the mean of all volumes only')
-            if dip >= GATE_FLAG:
-                rec['decision'] = 'pass'
+            seams = []
+            after = allm.copy()
+            for b in bounds:
+                cand = {k: dip_at(allm, sel, k) for k in (b - 1, b)}
+                if any(np.isnan(v) for v in cand.values()):
+                    seams.append(dict(interface=int(b), decision='skipped_no_tissue')); continue
+                k = min(cand, key=cand.get)
+                dip = cand[k]
+                sr = dict(interface=int(b), seam_slice=int(k), dip_all=round(dip, 4),
+                          dip_candidates={str(a): round(c, 4) for a, c in cand.items()})
+                tag = f'group {gi}' + ('' if mbf == 2 else f' interface {b}')
+                if dip >= GATE_FLAG:
+                    sr['decision'] = 'pass'
+                elif not correct_ok:
+                    sr['decision'] = 'dip_not_corrected'
+                    qc['flags'].append(f'{tag}: dip {dip:.3f} found; MB={mbf} correction is experimental and needs --mbn (-z auto_mbn)')
+                else:
+                    sr['decision'] = 'correct' if dip < GATE_CORRECT else 'correct_flag'
+                    if sr['decision'] == 'correct_flag':
+                        qc['flags'].append(f'{tag}: dip {dip:.3f} in the grey zone {GATE_CORRECT}-{GATE_FLAG}')
+                    if cand[b if k == b - 1 else b - 1] < 0.97:
+                        qc['flags'].append(f'{tag}: dips at BOTH {b-1} and {b}, check the slice order')
+                    G = seam_gain(dw, b0, m, adc, k)
+                    gain4[:, :, k, idx] = (1.0 / G)[..., None]
+                    sr['gain'] = dict(p10=round(float(np.percentile(G[m[..., k]], 10)), 3),
+                                      p50=round(float(np.percentile(G[m[..., k]], 50)), 3),
+                                      p90=round(float(np.percentile(G[m[..., k]], 90)), 3))
+                    after[..., k] /= G
+                    sr['dip_all_after'] = round(dip_at(after, sel, k), 4)
+                    sr['_G'] = G
+                    any_corr = True
+                seams.append(sr)
+            corrected = [x for x in seams if x['decision'] in ('correct', 'correct_flag')]
+            if corrected:
+                rec['decision'] = 'correct_flag' if any(x['decision'] == 'correct_flag' for x in corrected) else 'correct'
+            elif any(x['decision'] == 'dip_not_corrected' for x in seams):
+                rec['decision'] = 'dip_not_corrected'
             else:
-                rec['decision'] = 'correct' if dip < GATE_CORRECT else 'correct_flag'
-                if rec['decision'] == 'correct_flag':
-                    qc['flags'].append(f'group {gi}: dip {dip:.3f} in the grey zone {GATE_CORRECT}-{GATE_FLAG}')
-                if cand[h if k == h - 1 else h - 1] < 0.97:
-                    qc['flags'].append(f'group {gi}: dips at BOTH {h-1} and {h}, check the slice order')
-                G = seam_gain(dw, b0, m, adc, k)
-                gain4[:, :, k, idx] = (1.0 / G)[..., None]
-                rec['gain'] = dict(p10=round(float(np.percentile(G[m[..., k]], 10)), 3),
-                                   p50=round(float(np.percentile(G[m[..., k]], 50)), 3),
-                                   p90=round(float(np.percentile(G[m[..., k]], 90)), 3))
-                after = allm.copy(); after[..., k] /= G
-                rec['dip_all_after'] = round(dip_at(after, sel, k), 4)
-                any_corr = True
-                profiles.append((gi, dip_profile(allm, sel), dip_profile(after, sel), G, k))
-            if rec['decision'] == 'pass':
-                profiles.append((gi, dip_profile(allm, sel), None, None, k))
+                rec['decision'] = 'pass'
+            G1 = corrected[0].pop('_G') if corrected else None
+            for x in corrected: x.pop('_G', None)
+            profiles.append((gi, dip_profile(allm, sel), dip_profile(after, sel) if corrected else None, G1,
+                             [x['seam_slice'] for x in seams if 'seam_slice' in x]))
+            if mbf == 2 and seams:
+                # MB=2: same flat record as before (one seam), so existing QC readers keep working
+                rec.update({kk: vv for kk, vv in seams[0].items() if kk not in ('interface', 'decision')})
+            else:
+                rec['seams'] = seams
             qc['groups'].append(rec)
 
         if not any_corr:
             _fig(qcd, profiles, h)
+            if any(g.get('decision') == 'dip_not_corrected' for g in qc['groups']):
+                finish('pass', f'MB={mbf}: band-interface dip(s) found but not corrected (screen only; see seam_gate.json)')
             finish('pass', 'no group has a dip below %.2f' % GATE_FLAG)
         if dry:
             _fig(qcd, profiles, h)
@@ -192,11 +240,13 @@ def _fig(qcd, profiles, h):
     try:
         import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
     except Exception:
+        print('NOTE: matplotlib not available, no seam QC figure written', flush=True)
         return
     if not profiles: return
     fig, ax = plt.subplots(1, 2, figsize=(11, 3.6), gridspec_kw=dict(width_ratios=[2, 1]))
-    for gi, before, after, G, k in profiles:
+    for gi, before, after, G, ks in profiles:
         z = np.arange(len(before))
+        for k in ks: ax[0].axvline(k, color='gray', lw=.4, ls='--')
         ax[0].plot(z, before, '-o', ms=3, label=f'group {gi} before')
         if after is not None: ax[0].plot(z, after, '-o', ms=3, label=f'group {gi} after')
     ax[0].axhline(1, color='gray', lw=.5); ax[0].axhline(GATE_CORRECT, color='r', lw=.5, ls=':')

@@ -14,6 +14,9 @@ BIDS_participants:
 #  options: look at the our webpage (in most cases leaving empty is fine)
 #  ncpu: numer of cpu's to use for each subject 
 #  simultaneous: defines how many subjects to process simultaneously
+#  dwiprep_options: space-separated list of FOD methods (dhollander, tax, tournier, lore_sd)
+#      dhollander (default): 3-tissue FODs; SS3T-CSD for single-shell (+b=0) data, msmt_csd for
+#      multi-shell data (see KUL_dwiprep.sh -d and share/dwiprep/ss3t/README.md)
 do_dwiprep: 1
 dwiprep_options: dhollander
 use_native_dwi: 1
@@ -30,10 +33,21 @@ rev_phase_for_topup_only: auto
 dwi2mask_method: 4
 #  shard_recon: 1 to use shard-recon (SHARD reconstruction) instead of eddy for motion/distortion correction (see KUL_dwiprep.sh -c); default 0 (use eddy)
 shard_recon: 0
-#  seam_correction: off | check | auto. MB=2 acquisitions can have a dark slice at N/2 (between the two bands) that biases FOD
-#  amplitude. check = screen and write QC (dwiprep qa/seam/) without changing data; auto = also correct where present
-#  (see KUL_dwiprep.sh -z). Needs MultibandAccelerationFactor=2 in the dwi sidecar. Default: off
+#  seam_correction: off | check | auto | auto_mbn. Multiband acquisitions can have a dark slice at the interface
+#  between bands (MB=2: slice N/2) that biases FOD amplitude. check = screen and write QC (dwiprep qa/seam/) without
+#  changing data; auto = also correct where present (MB=2, validated); auto_mbn = auto plus EXPERIMENTAL correction of
+#  MB>2 data at its M-1 band interfaces (check and auto only screen and report those). See KUL_dwiprep.sh -z.
+#  Needs MultibandAccelerationFactor in the dwi sidecar. Default: off
 seam_correction: off
+#  mtnormalise: 1 = also write mtnormalise'd dhollander outputs (3-tissue bias field + global intensity
+#  normalisation, see KUL_dwiprep.sh -N) next to the unnormalised ones. KUL_clinical_fmridti.sh then uses
+#  them for the whole dMRI workflow: KUL_dwiprep_anat.sh -N and KUL_FWT -N (tracking, SIFT2 and fixel
+#  metrics on the normalised WM FOD). Needs dhollander in dwiprep_options; does not apply to lore_sd.
+#  Default: 0
+mtnormalise: 0
+#  free_water_dti: 1 = fit free-water eliminated DTI (qa/fwe/: f, FWE-FA/MD/AD/RD; see KUL_dwiprep.sh -F).
+#  Registered to the T1w by KUL_dwiprep_anat.sh and profiled by KUL_FWT -Q. 0 skips it. Default: 1
+free_water_dti: 1
 eddy_options: --slm=linear --repol --niter=8
 #  NOTE: KUL_clinical_fmridti.sh overwrites this with its own -n when it copies
 #  this config to KUL_LOG/, so the value here only applies to standalone

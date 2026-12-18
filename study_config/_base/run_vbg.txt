@@ -10,9 +10,14 @@
 #  -B: brain extraction (1 = SynthStrip [needs FreeSurfer >= 7.3], 2 = ANTs-BET)
 vbg_brain_extraction: 1
 
-#  -P: parcellation (1 = FreeSurfer recon-all, 2 = FastSurfer,
-#      3 = FastSurfer+FreeSurfer hybrid, 4 = SynthSeg [needs FreeSurfer >= 7.3])
-vbg_parcellation: 1
+#  -P: parcellation of the VBG-filled T1
+#      5 = recon-all-clinical (default; SynthSeg + SynthSR + SynthSurf, needs
+#          FreeSurfer >= 7.4, ~1 h, robust to pathology)
+#      1 = FreeSurfer recon-all, 2 = FastSurfer, 3 = FastSurfer+FreeSurfer hybrid,
+#      4 = SynthSeg only [needs FreeSurfer >= 7.3; no surfaces, so no -M/-O lobes]
+#      A finished reconstruction is kept whatever this says: to switch engine on a
+#      subject that already has one, redo VBG with -r.
+vbg_parcellation: 5
 
 #  -t: use the VBG template to derive the fill patch, alongside native tissue
 vbg_use_template_patch: 1

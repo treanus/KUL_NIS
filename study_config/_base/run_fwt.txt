@@ -38,14 +38,21 @@ fwt_filtering: 1
 
 #  -X: explicit tckgen -cutoff (the FOD amplitude at which a streamline terminates;
 #      an FA threshold for the tensor/FACT algorithms). Leave blank to let
-#      KUL_FWT_make_TCKs.sh choose per reconstruction: MRtrix's own default for an
-#      ordinary CSD FOD, 0.05 for a LoRE-SD one, since the cutoff is an absolute
-#      amplitude and the two reconstructions are not on the same scale. Set a value
+#      KUL_FWT_make_TCKs.sh choose: 0.05 for a LoRE-SD ODF (any -T), for -T 4 (ACT-like:
+#      MRtrix halves its default under ACT) and for -T 5 on a msmt_csd FOD; MRtrix's
+#      own default (0.10) otherwise -- -T 1 on SS3T or CSD included. Set a value
 #      here to pin one cutoff across every reconstruction and every tckgen in the
 #      run -- which is what you want when comparing reconstruction methods, and is
 #      also the knob for tracking further into the low-amplitude distal terminals of
 #      fanning bundles (lower = tracks further).
 fwt_cutoff:
+
+#  seeding budget of the bundle-specific tckgen calls (-T 1/4/5; -T 2/3 never set one)
+#      exhaustive = -seeds 10000 x the bundle's streamline target (default; hard
+#                   bundles keep trying until they reach their target)
+#      default    = tckgen's own budget, 1000 x the target (KUL_FWT -D): faster, but a
+#                   hard bundle can come back under target -- check the fin counts
+fwt_seeding: exhaustive
 
 #  -S: take screenshots of each bundle
 fwt_screenshots: 1

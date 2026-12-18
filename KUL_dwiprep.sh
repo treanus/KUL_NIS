@@ -56,6 +56,22 @@ Required arguments:
 Optional arguments:
 
 	 -d:  dwiprep options: can be dhollander, tax, tournier and/or lore_sd (default = dhollander) e.g. "tax dhollander"
+	      dhollander: dhollander responses, then 3-tissue FODs with dwi2fod msmt_csd for multi-shell data,
+	      or SS3T-CSD for single-shell (+b=0) data (share/dwiprep/ss3t). Both write response/dhollander_wmfod.mif.
+	      lore_sd: only LoRE-SD (response/lore_sd/), no dhollander FODs unless dhollander is also given.
+	 -N:  also write mtnormalise'd dhollander outputs (3-tissue bias field + global intensity
+	      normalisation): response/dhollander_{wmfod,gm,csf}_norm.mif, and the normalisation field
+	      as response/dhollander_mtnorm_field.mif. The unnormalised files are kept unchanged.
+	      Needs dhollander in -d. Does not apply to lore_sd: its ODF has the same size in every
+	      voxel (l=0 fixed), and it has no separate tissue compartments, so there is nothing to
+	      normalise. Downstream: KUL_dwiprep_anat.sh -N and KUL_FWT_make_{VOIs,TCKs}.sh -N.
+	 -F:  do NOT compute free-water eliminated DTI. By default the bi-tensor FWE-DTI model
+	      (Pasternak 2009) is fitted on the native-resolution DWI and written to qa/fwe/
+	      (fwe_f, fwe_FA, fwe_MD, fwe_AD, fwe_RD; on the grid of qa/fa.nii.gz, raw fit in
+	      qa/fwe/native/). Multi-shell data: shells up to b=1500, no priors (Hoy 2014).
+	      Single-shell data: spatial (tau 0.15) and tissue-MD (0.8e-3) priors, the setting
+	      validated on b=1000 clinical data. KUL_dwiprep_anat.sh registers the maps to the
+	      T1w, and KUL_FWT -Q profiles them. See share/dwiprep/KUL_dwi_fwe.py.
 	 -u:  keep the native (acquired) resolution: dwi_preproced.mif is NOT upsampled to
 	      1.3 mm, so everything derived from it -- dwi_mask, dwi_preproced_reg2T1w, the
 	      tensor and qa/fa_reg2T1w.nii.gz, and hence KUL_FWT's VOI space -- stays at the
@@ -71,14 +87,17 @@ Optional arguments:
 	      from the dwi BIDS sidecar). Only used with -c. A wrong value does not
 	      fail, it silently produces a wrong motion correction.
 	 -e:  options to pass to eddy (default "--slm=linear --repol")
-	 -z:  MB=2 band-seam handling: off | check | auto (default: off)
+	 -z:  multiband band-seam handling: off | check | auto | auto_mbn (default: off)
 	      The dark slice at N/2 (between the two multiband bands) is screened in every phase-encoding group of
 	      dwi/degibbs.mif (dip < 0.95 on the mean of all volumes; 0.95-0.98 is flagged; otherwise untouched).
 	        check: screen only, write the QC (qa/seam/), never change the data
 	        auto : screen and, only where the dip is present, divide out a smooth gain; the uncorrected series
 	               is kept as dwi/degibbs_preseam.mif
+	        auto_mbn: auto, plus EXPERIMENTAL correction of MB>2 data. An MB=M series has M-1 band
+	               interfaces (slices k*N/M); check and auto screen them and report any dip in the QC but
+	               never change MB>2 data; only auto_mbn corrects them. MB=2 is the same in auto and auto_mbn.
 	      Runs after dwidenoise+mrdegibbs and before dwifslpreproc/shard-recon; only for
-	      MultibandAccelerationFactor=2 in the dwi sidecar. See share/dwiprep/KUL_dwiprep_seam.py
+	      MultibandAccelerationFactor >= 2 in the dwi sidecar. See share/dwiprep/KUL_dwiprep_seam.py
 	 -v:  show output from mrtrix commands (0=silent, 1=normal, 2=verbose; default=1)
 	 -r:  use reverse phase data only for topup and not for further processing
 	 -m:  specify the dwi2mask method (1=hdbet, 2=b02template-ants, 3=legacy; 4=synthstrip; default = 3)
@@ -95,13 +114,15 @@ Documentation:
 		1/ contactenation of different dMRI datasets accounting for differential intensity scaling using dwicat
 		2/ dwidenoise
 		3/ mrdegibs
-		3b/ (only with -z check|auto) MB=2 seam screening and, with auto, correction, per phase-encoding group
+		3b/ (only with -z check|auto|auto_mbn) multiband seam screening and, with auto (MB=2; auto_mbn also MB>2), correction, per phase-encoding group
 		4/ dwifslpreproc or shard-recon, either using topup or synb0-disco
 		5/ dwibiascorrects
 		6/ upsampling to an isotropic resolution of 1.3 mm (skipped with -u, see below)
 		7/ creation of dwi_mask
-		8/ response estimation
+		8/ response estimation and FODs (dhollander: msmt_csd if multi-shell, SS3T-CSD if single-shell)
+		8b/ (only with -N) mtnormalise of the dhollander WM/GM/CSF outputs, written alongside them
 		9: outputs an ADC, FA en DEC image in the for quality assurance purpose
+		   and the free-water eliminated DTI maps in qa/fwe/ (unless -F)
 
 
 USAGE
@@ -123,6 +144,8 @@ use_upsampled=1
 dwi2mask_method=3
 shard=0
 seam=off
+mtnorm=0
+fwe=1
 
 # Specify additional options for FSL eddy
 eddy_options="--slm=linear --repol"
@@ -139,7 +162,7 @@ if [ "$#" -lt 1 ]; then
 
 else
 
-	while getopts "p:s:n:d:e:m:v:x:f:M:z:rbcu" OPT; do
+	while getopts "p:s:n:d:e:m:v:x:f:M:z:rbcuNF" OPT; do
 
 		case $OPT in
 		p) #participant
@@ -177,12 +200,18 @@ else
 		M) #multiband factor (shard-recon only; overrides the BIDS sidecar)
 			mb=$OPTARG
 		;;
-		z) #MB=2 band-seam screening (check) or screening + correction (auto) after degibbs
+		z) #multiband band-seam screening (check) or screening + correction (auto; auto_mbn also MB>2, experimental) after degibbs
 			seam=$OPTARG
-			case $seam in off|check|auto) ;; *) echo "ERROR: -z takes off, check or auto (got '$seam')" >&2; exit 1;; esac
+			case $seam in off|check|auto|auto_mbn) ;; *) echo "ERROR: -z takes off, check, auto or auto_mbn (got '$seam')" >&2; exit 1;; esac
 		;;
 		u) #use native (non-upsampled) data
 			use_upsampled=0
+		;;
+		N) #also write mtnormalise'd dhollander outputs (*_norm.mif)
+			mtnorm=1
+		;;
+		F) #skip free-water eliminated DTI
+			fwe=0
 		;;
 		x) #use this directory for preproc and output
 			preproc=$OPTARG
@@ -216,6 +245,23 @@ if [ $p_flag -eq 0 ] ; then
 	exit 2
 fi
 
+# The seam (-z) and free-water (default, -F to skip) steps are python scripts that
+# need numpy, scipy and nibabel. Resolve the interpreter now and stop at once if none
+# has them: the python3 on PATH is whatever conda env is active (KUL_dicom lacks
+# nibabel), and a missing package used to surface hours later as a WARNING only.
+kul_py=""
+if [ $fwe -eq 1 ] || [ "$seam" != "off" ]; then
+	_py_for=""; [ $fwe -eq 1 ] && _py_for="free-water DTI"
+	[ "$seam" != "off" ] && _py_for="${_py_for:+${_py_for} and }-z ${seam}"
+	if ! kul_py=$(KUL_find_python numpy scipy nibabel); then
+		echo "ERROR: no python with numpy, scipy and nibabel found (needed by" >&2
+		echo "       ${_py_for}). Tried \$KUL_PYTHON, python3 on PATH," >&2
+		echo "       the conda env \${KUL_PYTHON_ENV:-scilpy} and fspython. Set KUL_PYTHON=<python>," >&2
+		echo "       or skip free-water DTI with -F." >&2
+		exit 1
+	fi
+fi
+
 # MRTRIX and others verbose or not?
 if [ $local_verbose_level -eq 0 ] ; then
 	export MRTRIX_QUIET=1
@@ -244,6 +290,20 @@ if [[ $dwipreproc_options == *"lore_sd"* ]]; then
 
 	echo "       conda env provided where lore_sd is installed $loresd_env"
 
+fi
+
+# -N normalises the dhollander 3-tissue outputs. Checked here, before any processing,
+# so a config mistake does not surface hours later.
+if [ $mtnorm -eq 1 ]; then
+	if [[ $dwipreproc_options != *"dhollander"* ]]; then
+		echo "ERROR: -N (mtnormalise) needs the dhollander 3-tissue outputs, but -d is '$dwipreproc_options'."
+		echo "       mtnormalise does not apply to lore_sd, tax or tournier (no separate WM/GM/CSF compartments;"
+		echo "       the LoRE-SD ODF also already has the same size in every voxel). Add dhollander to -d or drop -N."
+		exit 1
+	fi
+	if [[ $dwipreproc_options == *"lore_sd"* ]]; then
+		echo "       -N: only the dhollander outputs are normalised; the LoRE-SD ODF is left as it is."
+	fi
 fi
 
 # REST OF SETTINGS ---
@@ -337,13 +397,16 @@ fi
 }
 
 function KUL_dwiprep_seam {
-	# screening gate + correction of the MB=2 dark seam slice (see share/dwiprep/KUL_dwiprep_seam.py);
+	# screening gate + correction of the multiband dark seam slice(s): MB=2 validated, MB>2 experimental (see share/dwiprep/KUL_dwiprep_seam.py);
 	# the uncorrected series is kept as dwi/degibbs_preseam.mif, nothing is deleted
 	mkdir -p qa/seam
 	local dry_opt=""
 	[ "$seam" = "check" ] && dry_opt="--dry"   # check: screen + QC only, nothing is written or replaced
-	python3 ${kul_main_dir}/share/dwiprep/KUL_dwiprep_seam.py dwi/degibbs.mif dwi/degibbs_seam.mif qa/seam $dry_opt \
-		> qa/seam/seam_stdout.txt 2>&1 || { cat qa/seam/seam_stdout.txt; return 1; }
+	[ "$seam" = "auto_mbn" ] && dry_opt="--mbn"   # also correct MB>2 band interfaces (experimental)
+	# A failure removes dwi/degibbs.mif so that a rerun redoes denoise/degibbs and this step
+	# (otherwise the rerun skips part 1 and eddy runs on uncorrected data); the caller stops.
+	"${kul_py}" ${kul_main_dir}/share/dwiprep/KUL_dwiprep_seam.py dwi/degibbs.mif dwi/degibbs_seam.mif qa/seam $dry_opt \
+		> qa/seam/seam_stdout.txt 2>&1 || { cat qa/seam/seam_stdout.txt; rm -f dwi/degibbs.mif dwi/degibbs_seam.mif; return 1; }
 	cat qa/seam/seam_stdout.txt
 	if [ "$seam" = "check" ]; then
 		kul_echo "seam check mode: data left unchanged (SEAM_RESULT=corrected above means -z auto WOULD correct it)"
@@ -426,6 +489,12 @@ else
 fi
 
 num_sessions=${#search_sessions[@]}
+# no dwi folder (wrong -p, BIDS not made yet): stop, instead of a loop over nothing that
+# ended in dwiprep_is_done.log
+if [ $num_sessions -eq 0 ] || [ ! -d "${search_sessions[0]}" ]; then
+	echo "ERROR: no BIDS dwi data for sub-${participant} under ${cwd}/BIDS" >&2
+	exit 1
+fi
 
 kul_echo "  Number of BIDS sessions: $num_sessions"
 kul_echo "    notably: ${search_sessions[@]}"
@@ -569,12 +638,17 @@ for current_session in `seq 0 $(($num_sessions-1))`; do
 			&& mv -f dwi/degibbs_gradchecked.mif dwi/degibbs.mif"
 		KUL_task_exec $verbose_level "kul_dwiprep part 2: dwigradcheck" "2_dwigradcheck"
 
-		# MB=2 band-seam: after denoise/degibbs (the seam gain does not scale the noise, so rescaling after
+		# multiband band-seam: after denoise/degibbs (the seam gain does not scale the noise, so rescaling after
 		# denoising does not inflate the noise MP-PCA sees) and before topup/eddy resample the data (-z check|auto)
 		if [ "$seam" != "off" ]; then
-			kul_echo "MB=2 seam screening/correction..."
+			kul_echo "multiband seam screening/correction (-z ${seam})..."
 			task_in="KUL_dwiprep_seam"
-			KUL_task_exec $verbose_level "kul_dwiprep part 2: MB=2 seam screening/correction" "2_seam"
+			if ! KUL_task_exec $verbose_level "kul_dwiprep part 2: multiband seam screening/correction" "2_seam"; then
+				kul_echo "ERROR: multiband seam step (-z ${seam}) failed (see qa/seam/seam_stdout.txt); stopping"
+				kul_echo "       before eddy so it does not run on uncorrected data. dwi/degibbs.mif was removed:"
+				kul_echo "       a rerun redoes denoise/degibbs and the seam step."
+				exit 1
+			fi
 		fi
 
 	else
@@ -1050,7 +1124,7 @@ if isinstance(v,(int,float)) and v>=1: print(int(v))
 
 	# STEP 3 - RESPONSE ---------------------------------------------
 	mkdir -p response
-	# response function estimation (we compute following algorithms: tournier, tax and dhollander)
+	# response function and FOD estimation, for each algorithm given with -d (dhollander, tax, tournier, lore_sd)
 
 	if [ $use_upsampled -eq 1 ]; then
 		dwi_input="dwi_preproced.mif"
@@ -1072,19 +1146,72 @@ if isinstance(v,(int,float)) and v>=1: print(int(v))
 			kul_echo " dwi2response dhollander already done, skipping..."
 		fi
 
-		if [ ! -f response/dhollander_wmfod.mif ]; then
-			kul_echo "Calculating dhollander dwi2fod & normalising it..."
+		# 3-tissue (WM/GM/CSF) FODs from the dhollander responses. The algorithm follows the data:
+		#   2 or more non-zero b-value shells: dwi2fod msmt_csd
+		#   1 non-zero shell (+ b=0):          SS3T-CSD (Dhollander & Connelly, ISMRM 2016, p. 3010)
+		# With a single shell, msmt_csd has only two b-values to separate three tissues, so its
+		# 3-tissue fit comes out practically the same as a 2-tissue (WM/CSF) one. SS3T-CSD is the
+		# algorithm made for this case. It is MRtrix3Tissue's ss3t_csd_beta1, ported to the stock
+		# MRtrix3 install and shipped in share/dwiprep/ss3t/ (MPL-2.0, see the README there), so
+		# MRtrix3Tissue does not need to be installed.
+		# Both write response/dhollander_{wmfod,gm,csf}.mif, so KUL_dwiprep_anat, KUL_FWT and the
+		# other tools that read them need no change. The SS3T outputs carry SS3T-CSD_* header tags.
+		# The 2-tissue (no GM) FOD, dhollander_wmfod_noGM.mif, is no longer made.
+		n_dw_shells=$(mrinfo ${dwi_input} -shell_bvalues | awk '{n=0; for (i=1; i<=NF; i++) if ($i > 10) n++; print n}')
+		if [[ "$n_dw_shells" -ge 2 ]]; then
+			fod_algo="msmt_csd"
+		elif [[ "$n_dw_shells" -eq 1 ]]; then
+			fod_algo="ss3t"
+		else
+			echo "ERROR: no diffusion-weighted shell found in ${dwi_input} (mrinfo -shell_bvalues: $(mrinfo ${dwi_input} -shell_bvalues))"
+			exit 1
+		fi
+		kul_echo "dhollander FODs: ${n_dw_shells} non-zero b-value shell(s) ($(mrinfo ${dwi_input} -shell_bvalues); volumes per shell: $(mrinfo ${dwi_input} -shell_sizes)), so ${fod_algo}"
 
-			task_in1="dwi2fod msmt_csd ${dwi_input} response/dhollander_wm_response.txt response/dhollander_wmfod.mif \
+		if [ -f response/dhollander_wmfod.mif ]; then
+			if [ -n "$(mrinfo response/dhollander_wmfod.mif -property SS3T-CSD_niter 2>/dev/null)" ]; then
+				existing_fod_algo="ss3t"
+			else
+				existing_fod_algo="msmt_csd"
+			fi
+			if [[ "$existing_fod_algo" == "$fod_algo" ]]; then
+				kul_echo " dwi2fod dhollander (${fod_algo}) already done, skipping..."
+			else
+				# An older KUL_dwiprep ran msmt_csd on single-shell data too. Keep that output
+				# rather than overwrite it, but say so loudly.
+				kul_echo "WARNING: response/dhollander_wmfod.mif exists but was made with ${existing_fod_algo}, while this data (${n_dw_shells} shell(s)) now gets ${fod_algo}. It is kept as it is. To redo it with ${fod_algo}, delete response/dhollander_{wmfod,gm,csf}.mif and any *_reg2T1w.mif copies, and rerun KUL_dwiprep.sh and KUL_dwiprep_anat.sh."
+			fi
+		elif [[ "$fod_algo" == "msmt_csd" ]]; then
+			kul_echo "Calculating dhollander FODs with dwi2fod msmt_csd..."
+			task_in="dwi2fod msmt_csd ${dwi_input} response/dhollander_wm_response.txt response/dhollander_wmfod.mif \
 			response/dhollander_gm_response.txt response/dhollander_gm.mif \
 			response/dhollander_csf_response.txt response/dhollander_csf.mif -mask ${dwi_mask_input} -force -nthreads $ncpu"
-
-			task_in2="dwi2fod msmt_csd ${dwi_input} response/dhollander_wm_response.txt response/dhollander_wmfod_noGM.mif \
-			response/dhollander_csf_response.txt response/dhollander_csf_noGM.mif -mask ${dwi_mask_input} -force -nthreads $ncpu"
-			task_in="$task_in1;$task_in2"
-			KUL_task_exec $verbose_level "kul_dwiprep part 7: dwi2fod dhollander" "6_dwi2fod_dhollander"
+			KUL_task_exec $verbose_level "kul_dwiprep part 7: dwi2fod msmt_csd dhollander" "6_dwi2fod_dhollander"
 		else
-			kul_echo " dwi2fod dhollander already done, skipping..."
+			kul_echo "Calculating dhollander FODs with SS3T-CSD..."
+			task_in="${kul_main_dir}/share/dwiprep/ss3t/ss3t_csd_beta1 ${dwi_input} response/dhollander_wm_response.txt response/dhollander_wmfod.mif \
+			response/dhollander_gm_response.txt response/dhollander_gm.mif \
+			response/dhollander_csf_response.txt response/dhollander_csf.mif -mask ${dwi_mask_input} -force -nthreads $ncpu"
+			KUL_task_exec $verbose_level "kul_dwiprep part 7: SS3T-CSD dhollander" "6_dwi2fod_dhollander_ss3t"
+		fi
+
+		# -N: 3-tissue bias field correction and global intensity normalisation (mtnormalise),
+		# as in the MRtrix3Tissue single-subject pipeline. It makes a fixed FOD amplitude
+		# cutoff mean the same thing across the brain and across subjects. Written next to the
+		# unnormalised files, which stay as they are (the seam QC and anything else that reads
+		# them is unaffected). Redone whenever the FOD is newer than its normalised copy.
+		if [ $mtnorm -eq 1 ]; then
+			if [ ! -f response/dhollander_wmfod_norm.mif ] || [ response/dhollander_wmfod.mif -nt response/dhollander_wmfod_norm.mif ]; then
+				kul_echo "Normalising the dhollander WM/GM/CSF outputs with mtnormalise (-N)..."
+				task_in="mtnormalise response/dhollander_wmfod.mif response/dhollander_wmfod_norm.mif \
+				response/dhollander_gm.mif response/dhollander_gm_norm.mif \
+				response/dhollander_csf.mif response/dhollander_csf_norm.mif -mask ${dwi_mask_input} \
+				-check_norm response/dhollander_mtnorm_field.mif -force -nthreads $ncpu"
+				KUL_task_exec $verbose_level "kul_dwiprep part 7b: mtnormalise dhollander" "6_mtnormalise_dhollander" \
+					|| { echo "ERROR: mtnormalise of the dhollander outputs failed (-N)"; exit 1; }
+			else
+				kul_echo " mtnormalise of the dhollander outputs already done, skipping..."
+			fi
 		fi
 	fi
 
@@ -1206,6 +1333,31 @@ if isinstance(v,(int,float)) and v>=1: print(int(v))
 
 		mrconvert dwi/biasfield.mif qa/biasfield.nii.gz -force
 		mrconvert dwi/noiselevel.mif qa/noiselevel.nii.gz -force
+	fi
+
+	# Free-water eliminated DTI. Fitted on dwi/biascorr.mif -- the preprocessed DWI at the
+	# acquired resolution, before upsampling -- because the noise model needs independent
+	# voxels (upsampling correlates the noise) and because the dwidenoise noise map
+	# (dwi/noiselevel.mif) is on that grid; the maps are then regridded onto ${dwi_input},
+	# the grid of qa/fa.nii.gz. A failure leaves no qa/fwe/fwe_FA.nii.gz behind and counts
+	# as an error (dwiprep_is_done_with_errors.log instead of dwiprep_is_done.log), so the
+	# session is redone, and this step retried, on the next run.
+	if [ $fwe -eq 1 ] && [ ! -f qa/fwe/fwe_FA.nii.gz ]; then
+		kul_echo "Fitting free-water eliminated DTI (qa/fwe/)..."
+		mkdir -p qa/fwe
+		_fwe_mask=dwi/dwi_intermediate_mask.nii.gz
+		[ -f "$_fwe_mask" ] || _fwe_mask=${dwi_mask_input}
+		if "${kul_py}" ${kul_main_dir}/share/dwiprep/KUL_dwi_fwe.py --dwi dwi/biascorr.mif --mask ${_fwe_mask} \
+			--sigma dwi/noiselevel.mif --out qa/fwe --template ${dwi_input} --template_mask ${dwi_mask_input} \
+			--nthreads $ncpu > qa/fwe/fwe_stdout.txt 2>&1; then
+			grep '^FWE_RESULT=\|^WARNING' qa/fwe/fwe_stdout.txt
+		else
+			kul_echo "ERROR: FWE-DTI failed (see qa/fwe/fwe_stdout.txt); continuing without it,"
+			kul_echo "       this session is marked done_with_errors (skip free-water DTI with -F)"
+			cat qa/fwe/fwe_stdout.txt
+			rm -f qa/fwe/fwe_*.nii.gz
+			total_errorcount=$((total_errorcount + 1))
+		fi
 	fi
 
 	if [[ $dwipreproc_options == *"tournier"* ]] && [ ! -f qa/tournier_dec.mif ]; then
