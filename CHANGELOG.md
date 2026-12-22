@@ -29,6 +29,39 @@ entries below are the detailed change log.
     use (e.g. `step4_compare.py`), set `RSFMRI_BASE_DIR`.
 
 
+## Unreleased (2026-12-22 — JLF-volume engine, FS-volume name, subregions on the real T1, multiparc user guide)
+
+- **New engine `-E JLF-volume`** (multi-atlas joint label fusion, no surfaces, no FreeSurfer reconstruction):
+  HD-BET brain extraction, ANTs registration of the 15 most similar brains of a local atlas library
+  (`-L` or `KUL_JLF_LIBRARY`), one antsJointFusion of aparc+aseg + corpus callosum + fornix, and every other map
+  voted with the same fusion weights; cortex borders refined against the image; fixed registration seeds. Same
+  output names and label numbers as the other engines; about 30 min with 16 threads and a GPU. A lesion mask
+  is left out of the registration and kept inside the brain mask. Code in `share/multiparc_jlf/` (the same in
+  KUL_NIS and KUL_VBG); the library is made locally with `share/multiparc_jlf/KUL_jlf_build_library.sh` and is
+  never committed or put in a container. Validation (28 subjects outside the library, one lesion patient) and
+  limits: the user guide and `share/multiparc_jlf/README.txt`. HCPMMP1 and Lausanne 4–5 are weak.
+- **`-E volume` is now called `-E FS-volume`** (it runs FreeSurfer's SynthSeg). Engine names ignore case and
+  accept `_` for `-`; the old names `volume` and `jlf` still work, and done flags and work folders keep their
+  names (`volume_multiparc.done`, `jlf_multiparc.done`), so existing subjects are recognised.
+- **Subregions, corpus callosum and fornix on the real T1** (`share/fs_subregions/KUL_fs_realT1.sh`).
+  recon-all-clinical repaints `norm.mgz` (thalamus, ventricles and white matter all 110), so `segment_subregions`
+  lost the thalamic nuclei and midbrain, and `mri_cc` found 10–60 % of the corpus callosum and misplaced the
+  fornix. Now: subregions on `mri/realT1.norm.mgz` (the subject's own T1, N4, white matter 110), corpus callosum
+  from `mri_cc` on `synthSR.norm.mgz`, fornix from `mri_sclimbic_seg`. In 6 controls, against full recon-all:
+  thalamic nuclei Dice 0.50 → 0.81, brainstem parts 0.69 → 0.90, hippocampus/amygdala parts 0.48 → 0.68.
+  Subjects made earlier with recon-all-clinical keep their old subregions, corpus callosum and fornix until those
+  steps are redone. Subjects of recon-all or FastSurfer are unchanged.
+- `KUL_FS_multiparc.sh`: new options `-L <library>` and `-M <lesion>` (JLF-volume); help text rewritten
+  (engines, settings, outputs).
+- New user guide `docs/KUL_FS_multiparc/KUL_FS_multiparc.md`, linked from the README.
+- Help: `KUL_clinical_fmridti.sh` takes `-h`, `KUL_FS_multiparc.sh` without options prints its guide, and the helper
+  scripts in `share/` print what they are for when run directly.
+- New `KUL_multiparc_check_outputs.sh -f <subjects_dir> -s <subject>`: checks that a subject has every file and
+  label that KUL_FWT, KUL_VBG, KUL_dwiprep_anat and the Karawun step read, on one grid.
+- `KUL_clinical_fmridti.sh` / `study_config/_base/run_multiparc.txt`: `fs_engine` takes `FS-volume` and
+  `JLF-volume` (old names still work); new key `jlf_library`.
+- FS-volume: the fornix now comes from `mri_sclimbic_seg`, so a subject whose `mri_cc` failed still gets one.
+
 ## Unreleased (2026-12-22 — compressed DICOM series silently missing after conversion)
 
 ### New: `KUL_dicom_preflight.sh` (+ engine `KUL_dicom_preflight.py`)

@@ -386,7 +386,7 @@ One file per sub-command, scaffolded into the patient folder by `-s`:
 | `run_fmri_glm.txt` | `KUL_fmriproc_spm_new.sh` / `KUL_fmriproc_nilearn_new.sh` | `do_fmri_glm`, `glm_engine`, `fmri_smooth_fwhm`, `fmri_pfwe` |
 | `run_rsfmri_networks.txt` | `KUL_run_rsfMRI_networks.sh` | `do_rsfmri_networks`, `rsfmri_profile` |
 | `run_dsc.txt` | `KUL_dsc_perfusion.sh` | `do_dsc`, `dsc_window`, `dsc_smooth_fwhm` |
-| `run_multiparc.txt` | `KUL_FS_multiparc.sh` | `fs_engine` (`clinical` = recon-all-clinical, default; `recon-all`; `fastsurfer`; `volume` = volume-only, no surfaces). A study config without `fs_engine` but with the older `use_fastsurfer` key keeps classic `recon-all`, with a note in the log |
+| `run_multiparc.txt` | `KUL_FS_multiparc.sh` | `fs_engine` (`clinical` = recon-all-clinical, default; `recon-all`; `fastsurfer`; `FS-volume` and `JLF-volume` = no surfaces, see the [KUL_FS_multiparc guide](/docs/KUL_FS_multiparc/KUL_FS_multiparc.md)), `jlf_library` (atlas library folder, for `JLF-volume`). A study config without `fs_engine` but with the older `use_fastsurfer` key keeps classic `recon-all`, with a note in the log |
 | `run_karawun.txt` | `KUL_karawun_prepare.sh` | `do_karawun`, `karawun_threshold_tumor`, `karawun_threshold_dbs` |
 | `sequences.txt` | `KUL_dcm2bids.sh` | series search-strings |
 | `tracks_list.txt` | FWT bundle list | `<bundle>,<streamlines>` per line |
@@ -616,7 +616,7 @@ This pipeline ties together most of KUL_NIS, so it needs the full software stack
 
 - dcm2bids / dcm2niix
 - ANTs, FSL
-- FreeSurfer 8.2.0 (multiparc uses recon-all-clinical by default; `fs_engine: recon-all`, `fastsurfer` or `volume` in `study_config/run_multiparc.txt` for the others)
+- FreeSurfer 8.2.0 (multiparc uses recon-all-clinical by default; `fs_engine: recon-all`, `fastsurfer`, `FS-volume` or `JLF-volume` in `study_config/run_multiparc.txt` for the others)
 - fmriprep
 - MRtrix3 (**3.0.8-2097-g99963980**, `dev` branch, built with CMake+Ninja)
 - SPM12 (MATLAB)

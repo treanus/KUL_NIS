@@ -163,6 +163,9 @@ This script segments pre- or post-operative brain tumor lesions and/or resection
  
 
 
+### [KUL_FS_multiparc](/docs/KUL_FS_multiparc/KUL_FS_multiparc.md)
+Labels a T1w scan with aseg, DK, Destrieux, Glasser HCP-MMP1, Lausanne 2018 scales 1–5, white matter regions, lobes, thalamic/brainstem/hippocampus-amygdala/hypothalamus subregions, corpus callosum and fornix, with FreeSurfer's file names. Five engines (`-E`): `clinical` (recon-all-clinical, default), `recon-all`, `fastsurfer`, and two without surfaces: `FS-volume` (SynthSeg + atlases moved with ANTs) and `JLF-volume` (HD-BET + multi-atlas joint label fusion of a local atlas library; about 30 min, takes a lesion mask). Run by `KUL_clinical_fmridti.sh`; read by KUL_FWT. KUL_VBG has the same tool as `KUL_VBG_multiparc.sh`.
+
 ## Tools for fMRI analysis
 
 ### KUL_preproc_all

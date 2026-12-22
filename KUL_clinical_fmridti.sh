@@ -158,9 +158,13 @@ if [ "$#" -lt 1 ]; then
 
 else
 
-	while getopts "p:t:d:n:v:R:F:O:a:T:D:x:f:S:P:E:C:y:m:NXBrseUQWA" OPT; do
+	while getopts "p:t:d:n:v:R:F:O:a:T:D:x:f:S:P:E:C:y:m:NXBrseUQWAh" OPT; do
 
 		case $OPT in
+		h) #help
+			Usage >&2
+			exit 0
+		;;
 		p) #participant
 			participant=$OPTARG
             p_flag=1
@@ -559,7 +563,9 @@ if [ "$do_dsc" = "1" ]; then skip_dsc=0; else skip_dsc=1; fi
 
 # KUL_FS_multiparc.sh -- whether multiparc runs comes from -t
 # fs_engine: the FreeSurfer reconstruction it runs (KUL_FS_multiparc.sh -E):
-#   clinical (default, recon-all-clinical), recon-all, fastsurfer, or volume (volume-only, no surfaces).
+#   clinical (default, recon-all-clinical), recon-all, fastsurfer, FS-volume (old name volume; no surfaces) or
+#   JLF-volume (old name jlf; multi-atlas joint label fusion; jlf_library: folder of the atlas library).
+#   Any case, _ or -; normalised to the names KUL_FS_multiparc.sh uses inside (volume, jlf).
 # use_fastsurfer: 1 is the older key and still means fs_engine: fastsurfer.
 fs_engine=$(KUL_read_config "$_cfg_d/run_multiparc.txt" fs_engine clinical)
 # A study config from before fs_engine existed (use_fastsurfer only) made its subjects with
@@ -573,11 +579,22 @@ if [ -z "${cfg_override[fs_engine]+x}" ] && [ -f "$_cfg_d/run_multiparc.txt" ] \
     echo "      to switch the study to recon-all-clinical (it would then mix engines across subjects)." >&2
 fi
 use_fastsurfer=$(KUL_read_config "$_cfg_d/run_multiparc.txt" use_fastsurfer 0)
+jlf_library=$(KUL_read_config "$_cfg_d/run_multiparc.txt" jlf_library "")
+fs_engine_in="$fs_engine"
+fs_engine=$(printf '%s' "$fs_engine" | tr 'A-Z_' 'a-z-')
+case "$fs_engine" in fs-volume) fs_engine=volume ;; jlf-volume) fs_engine=jlf ;; esac
+if [ "$fs_engine" = "jlf" ]; then
+    [ -n "$jlf_library" ] && export KUL_JLF_LIBRARY="$jlf_library"
+    if [ ! -f "${KUL_JLF_LIBRARY:-}/library.done" ]; then
+        echo "ERROR: fs_engine: JLF-volume needs an atlas library: set jlf_library in $_cfg_d/run_multiparc.txt or KUL_JLF_LIBRARY (got '${KUL_JLF_LIBRARY:-}')." >&2
+        exit 2
+    fi
+fi
 [ "$use_fastsurfer" = "1" ] && fs_engine=fastsurfer
 case "$fs_engine" in
-    clinical|recon-all|fastsurfer|volume) ;;
+    clinical|recon-all|fastsurfer|volume|jlf) ;;
     *) echo >&2
-       echo "ERROR: fs_engine in study_config/run_multiparc.txt must be clinical, recon-all, fastsurfer or volume (got '$fs_engine')." >&2
+       echo "ERROR: fs_engine in study_config/run_multiparc.txt must be clinical, recon-all, fastsurfer, FS-volume or JLF-volume (got '$fs_engine_in')." >&2
        echo >&2
        exit 2 ;;
 esac
@@ -2528,10 +2545,11 @@ function KUL_check_redo {
             if [[ "$answ" == "y" ]]; then
                 rm -f ${cwd}/KUL_LOG/sub-${participant}_multiparc.done >/dev/null 2>&1
                 rm -f ${_mp_subj_dir}/scripts/multiscale_parc.done >/dev/null 2>&1
-                if [ -f ${_mp_subj_dir}/scripts/volume_multiparc.done ] || [ -d ${_mp_subj_dir}/mri/volume_work ]; then
-                    # volume-only (fs_engine: volume): its steps skip on existing outputs, so
+                if [ -f ${_mp_subj_dir}/scripts/volume_multiparc.done ] || [ -d ${_mp_subj_dir}/mri/volume_work ] \
+                   || [ -f ${_mp_subj_dir}/scripts/jlf_multiparc.done ] || [ -d ${_mp_subj_dir}/mri/jlf_work ]; then
+                    # no surfaces (fs_engine: FS-volume or JLF-volume): their steps skip on existing outputs, so
                     # there is no atlases-only redo; it is redone whole (about 1 h)
-                    echo "    existing parcellation is volume-only (fs_engine: volume): it is redone whole (fs_engine now: ${fs_engine})"
+                    echo "    existing parcellation has no surfaces (FS-volume or JLF-volume): it is redone whole (fs_engine now: ${fs_engine_in:-${fs_engine}})"
                     rm -rf ${_mp_subj_dir} >/dev/null 2>&1
                 else
                     _mp_engine_now="none yet"

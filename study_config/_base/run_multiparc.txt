@@ -10,11 +10,18 @@
 #               any contrast/resolution, robust to lesions and motion, about 1 h on CPU. Default.
 #    recon-all  classic recon-all -all (about 5-6 h); best for clean, high-resolution 3D T1w
 #    fastsurfer FastSurfer + recon-all -make all (faster with a GPU)
-#    volume     volume-only, no surfaces: SynthSeg + atlases moved from fsaverage with ANTs
-#               (about 1 h). Validated on a template only: fine for coarse atlases, but
-#               Lausanne 5 / HCPMMP1 differ from the surface-based ones, so do not mix it with
-#               surface-based subjects in one analysis. For templates and T1s where surfaces fail.
+#    FS-volume  (old name: volume) no surfaces: SynthSeg + atlases moved from fsaverage with ANTs
+#               (about 1 h). For templates and T1s where surfaces fail.
+#    JLF-volume (old name: jlf) no surfaces: HD-BET brain extraction, then multi-atlas joint label
+#               fusion (ANTs) of an atlas library (jlf_library below, or KUL_JLF_LIBRARY), made with
+#               share/multiparc_jlf/KUL_jlf_build_library.sh. About 30 min with a GPU.
+#    The two volume engines make the same files, but their fine atlases (Lausanne 4-5, HCPMMP1)
+#    are less accurate: do not mix them with surface-based subjects in one analysis.
+#    See docs/KUL_FS_multiparc/KUL_FS_multiparc.md. Names ignore case; _ works for -.
 #  A subject that already has a finished reconstruction keeps it, whatever this says;
 #  use -r ("Redo: multiparc?" and then "Also redo the reconstruction?") to change engines.
 #  The older key "use_fastsurfer: 1" still works and means fs_engine: fastsurfer.
 fs_engine: clinical
+
+#  jlf_library: folder of the atlas library, for fs_engine: JLF-volume only
+jlf_library:
