@@ -151,6 +151,25 @@ entries below are the detailed change log.
 - KUL_software_setup installs it too, also into a `KUL_dicom` env that already exists. By hand:
   `<env>/bin/python -m pip install python-gdcm`.
 
+## Unreleased (2026-12-22 — lesion/mask overlays in the PACS export were empty)
+
+### `KUL_clinical_fmridti.sh`: binary masks render again in `-R`/`-F` overlays
+
+- `_map_intensity_range` windows each overlay over the 2nd-98th percentile of its
+  (suprathreshold) values. For a binary mask (the lesion, solid tumour, any ROI
+  dropped in `PACS_input/overlays/`) every value is 1, so the range collapsed to
+  `1,1`: `-overlay.intensity 1,1` makes mrview draw nothing, and the lesion PACS
+  series came out as the bare underlay with no outline. fMRI, Melodic and
+  perfusion maps were not affected.
+- A constant map is now windowed `0..2v` (`0,2` for a 0/1 mask), so it draws in
+  the middle of the colourmap. Maps with more than one value are unchanged.
+- Found on a type 1 export with `-R 1`: `Lesion_*` series had 0 coloured
+  pixels on every slice; after the fix they show the mask.
+- Existing exports are not repaired by re-running `-R`: complete screenshot and
+  DICOM folders are reused. Delete the mask's `*_figures_<underlay>/<name>_{TRA,SAG,COR}`
+  and `PACS/*/<name>_on_<underlay>_*` folders first, then re-run `-R`.
+
+
 ## Unreleased (2026-12-16 — SS3T-CSD for single-shell data, recon-all-clinical for multiparc)
 
 ### `KUL_dwiprep.sh`: SS3T-CSD is the 3-tissue FOD for single-shell data

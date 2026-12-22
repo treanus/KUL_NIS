@@ -1551,7 +1551,12 @@ hi = hi_ref if hi_ref is not None else float(np.percentile(a, 98))
 if not np.isfinite(lo) or not np.isfinite(hi) or hi <= lo:
     lo, hi = float(a.min()), float(a.max())
 if hi <= lo:
-    hi = lo + 1e-6
+    # Constant map, i.e. a binary mask (lesion, ROI): every value is the same, so
+    # the range collapses to v,v -- and rounding below printed e.g. '1,1', which
+    # mrview renders as an empty overlay. Window it 0..2v instead, so the mask
+    # draws in the middle of the colourmap (neither black nor saturated white).
+    v = float(a.max())
+    lo, hi = (0.0, 2.0 * v) if v > 0 else (2.0 * v, 0.0) if v < 0 else (0.0, 1.0)
 
 # Round the ends so the colourbar reads cleanly: whole numbers once the values
 # are >= 1, otherwise at most 3 decimals (0.01, 0.005). Reverted if rounding
