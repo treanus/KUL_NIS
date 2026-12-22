@@ -1,11 +1,24 @@
 #!/usr/bin/env python
 
+"""
+KUL_BIDS_clean.py <BIDS folder>
+
+OUTDATED (2022): needs an update before use with the current pipelines (it still
+uses np.asscalar, which newer numpy versions no longer have).
+
+Keeps one T1w, T2w and FLAIR image per anat folder and DELETES the others, with their
+json files. It keeps the earliest 3D T1w, the transverse T2w and the FLAIR with the
+smallest voxels. Work on a copy of your BIDS folder.
+"""
 import glob 
 import os
 import numpy as np
 import json
+import sys
 
-bidsdir = './BIDS'
+if len(sys.argv) != 2 or sys.argv[1] in ('-h', '--help') or not os.path.isdir(sys.argv[1]):
+    sys.exit(__doc__)
+bidsdir = sys.argv[1]
 
 for subdir, dirs, files in os.walk(bidsdir):
     for dir in dirs:

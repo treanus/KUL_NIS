@@ -1,4 +1,5 @@
 #!/bin/bash
+# OUTDATED, not maintained: a loop over KUL_dcm2bids.sh does the same, see legacy/README.md
 # Bash shell script wrapper for calling KUL_dcm2bids for multiple subjects
 #
 # Requires KUL_dcm2bids
@@ -16,7 +17,7 @@ version="v0.1 - dd 26/10/2018"
 #  - kul_e2cl from KUL_main_functions (for logging)
 
 # source general functions
-kul_main_dir=$(dirname "$0")
+kul_main_dir=$(cd "$(dirname "$0")/.." && pwd)   # the KUL_NIS folder
 script=$(basename "$0")
 source $kul_main_dir/KUL_main_functions.sh
 # $cwd, mrtrix3new & $log_dir is made in main_functions

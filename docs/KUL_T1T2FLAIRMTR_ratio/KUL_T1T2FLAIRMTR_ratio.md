@@ -57,7 +57,7 @@ Note:
 
 ## Further processing
 
-Stats could be further generated with KUL_MS_lesion_stats.sh
+Stats could be further generated with studies/KUL_MS_lesion_stats.sh
 
 
 ## Depedencies

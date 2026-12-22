@@ -29,6 +29,19 @@ entries below are the detailed change log.
     use (e.g. `step4_compare.py`), set `RSFMRI_BASE_DIR`.
 
 
+## Unreleased (2026-12-23 — tidy-up: legacy scripts, TODO.md)
+
+- New `TODO.md`: ideas, unfinished work and tests.
+- New folder `legacy/` for scripts that no current pipeline calls (not on the `PATH`, not maintained; see its README):
+  `KUL_dcm2bids.py`, `KUL_karawun2brainlab.sh`, `KUL_maskconnectivity`, `KUL_MRtrix3_connectome.sh`,
+  `KUL_multisubjects_dcm2bids.sh`, `KUL_qsiprep.sh`, `KUL_VSC_prepare_dwiprep.sh`.
+- Moved to `studies/`: `KUL_anat_lesionheatmap.sh`, `KUL_MS_lesion_stats.sh`.
+- Removed (still in the git history): `KUL_lesion_fs_recall.sh`, `KUL_dwiprep_FT.sh`, `KUL_reg_pwi_2_T1.sh`,
+  `KUL_dwiprep_group_fba_bkup.sh`, `kul_dwifslpreproc` (`KUL_dwiprep.sh` uses MRtrix3's `dwifslpreproc`), an old copy of
+  `KUL_fmriproc_nilearn_new.sh` in `share/nilearn/`, and the unused `share/eddy_cuda11.2_linux.tar.gz`.
+- `KUL_BIDS_clean.py` now needs the BIDS folder as its argument. It deletes images, and used to start on `./BIDS` as soon as
+  it was called. Marked as outdated.
+
 ## Unreleased (2026-12-22 — JLF-volume engine, FS-volume name, subregions on the real T1, multiparc user guide)
 
 - **New engine `-E JLF-volume`** (multi-atlas joint label fusion, no surfaces, no FreeSurfer reconstruction):

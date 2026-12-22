@@ -612,7 +612,7 @@ for current_session in `seq 0 $(($num_sessions-1))`; do
 
 		# dwidenoise
 		kul_echo "dwidenoise..."
-		# STEFAN: pretty sure the mask gives a masked topup_in in kul_dwifslpreproc,... \
+		# STEFAN: pretty sure the mask gives a masked topup_in in dwifslpreproc,... \
 		#    and this get's converted to b0.nii for synb0. No eyes in there anymore and this makes the fieldmap look really bad
 		# dwidenoise $dwi_orig dwi/denoise.mif -noise dwi/noiselevel.mif -mask dwi/dwi_orig_mask.nii.gz -nthreads $ncpu -force
 		task_in="dwidenoise $dwi_orig dwi/denoise.mif -noise dwi/noiselevel.mif -nthreads $ncpu -force"

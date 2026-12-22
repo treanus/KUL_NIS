@@ -14,7 +14,7 @@ version="v0.9 - dd 29/11/2021"
 # Notes
 #  - NOW USES https://github.com/UNFmontreal/Dcm2Bids
 #  - works for GE/Siemens/Philips
-#  - wrap around for multiple subjects: use KUL_multisubjects_dcm2bids
+#  - wrap around for multiple subjects: loop over KUL_dcm2bids.sh (see README.md)
 export LANG=us.UTF-8
 
 # -----------------------------------  MAIN  ---------------------------------------------

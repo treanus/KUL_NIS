@@ -102,7 +102,7 @@ KUL_NIS is a set of bash/python wrappers around established neuroimaging softwar
 | [scilpy](https://github.com/scilus/scilpy) | **2.3.0** | tractography post-processing (`KUL_tracts_ocd`, `KUL_FWT`); installed by [KUL_software_setup](https://github.com/Rad-dude/KUL_software_setup) as a conda env named `scilpy` — `KUL_clinical_fmridti.sh` finds it automatically; override with `-f <env_name>` only if you used a different name |
 | pyfMRI (nilearn/nibabel/numpy/scipy/pandas/matplotlib/pyyaml) | — | rsfMRI network mapping (`-N`) and the nilearn task-fMRI GLM engine (`-E nilearn`); installed by [KUL_software_setup](https://github.com/Rad-dude/KUL_software_setup)'s `env-pyfmri` section as a conda env named `pyfMRI` — found automatically; override with `-y <env_name>` only if you used a different name |
 | KUL_dicom (SimpleITK/Pillow/numpy/pydicom) | — | NIfTI/PNG → DICOM for PACS and Karawun/Brainlab (`KUL_nii2dcm.py`, behind `KUL_clinical_fmridti.sh -R`); installed by [KUL_software_setup](https://github.com/Rad-dude/KUL_software_setup)'s `env-dicom` section as a conda env named `KUL_dicom` — found automatically; override with `-m <env_name>` only if you used a different name. `share/envs/KUL_dicom.yml` is the equivalent for creating it by hand. **pydicom is required**, not optional: without it the measurable (`-q`) series fail, because GDCM refuses non-integer RescaleSlope/Intercept |
-| [qsiprep](https://qsiprep.readthedocs.io/) | latest | alternative dMRI preprocessing (`KUL_qsiprep`) |
+| [qsiprep](https://qsiprep.readthedocs.io/) | latest | alternative dMRI preprocessing (`legacy/KUL_qsiprep.sh`, not maintained) |
 
 ### Sibling KUL repositories
 
@@ -141,8 +141,13 @@ Converts dicom data to BIDS format for multipule MRI vendors.
 Provides slice-timing, total-readout-time, phase encoding direction & other data for Philips scanners (which is automatically defined for Siemens and GE scanners).
 Click the link in the header above for more information.
  
-### KUL_multisubjects_dcm2bids
-KUL_dcm2bids to convert multiple datasets at once.
+To convert several subjects, loop over them:
+
+```bash
+for s in P001 P002 P003; do
+    KUL_dcm2bids.sh -d DICOM/${s}.zip -p ${s} -c study_config/sequences.txt -o BIDS
+done
+```
 
 ### KUL_bids_summary
 Provides output of multiple parameters of a BIDS dataset, including acquisition date, scanner software verion, voxel spacing (x/y/z), etc... written to `BIDS_info.tsv`, readable in google sheets, excel, etc...
@@ -228,7 +233,7 @@ Pipeline results (tracts, activation maps) can be converted back to DICOM so the
 Wraps rendered PNG screenshots into a DICOM series, using a donor DICOM from the same study/session so the result links correctly in PACS and supports multi-planar reconstruction (`KUL_nii2dcm.py`). Click the link in the header for options and dependencies.
 
 ### [KUL_karawun_prepare](/docs/KUL_karawun_prepare/KUL_karawun_prepare.md)
-Converts tractography/segmentation results into the Brainlab Neurosurgery format (`KUL_karawun_prepare.sh`, `KUL_karawun2brainlab.sh`), see [Karawun](https://github.com/DevelopmentalImagingMCRI/karawun). Writes the tract bundles, the FAT1w registration-QA volume, the lesion (tumour cases) and the thalamic VIM / STN target VOIs (DBS cases).
+Converts tractography/segmentation results into the Brainlab Neurosurgery format (`KUL_karawun_prepare.sh`), see [Karawun](https://github.com/DevelopmentalImagingMCRI/karawun). Writes the tract bundles, the FAT1w registration-QA volume, the lesion (tumour cases) and the thalamic VIM / STN target VOIs (DBS cases).
 
 **Read the doc before changing any label colour.** A Karawun label's voxel value *is* its Brainlab colour, so two labels sharing a value are indistinguishable in the scene. The values are allocated in fixed non-overlapping ranges — tracts 1-41, VIM 16/30, STN 23/24, auto-assigned tracts 42-49, lesion 50, fMRI 51-63 — and stock Karawun clamps everything above index 30 to a single colour, so the KU Leuven extended-palette fork must be pinned for `KarawunDev`.
 

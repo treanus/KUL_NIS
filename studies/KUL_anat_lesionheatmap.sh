@@ -7,7 +7,7 @@
 # 01/05/2022
 version="0.1"
 
-kul_main_dir=$(dirname "$0")
+kul_main_dir=$(cd "$(dirname "$0")/.." && pwd)   # the KUL_NIS folder
 script=$(basename "$0")
 source $kul_main_dir/KUL_main_functions.sh
 # $cwd & $log_dir is made in main_functions

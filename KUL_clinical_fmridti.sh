@@ -2170,7 +2170,7 @@ print(f'{lo:g},{hi:g}')
     # threshold and multiply by a
     # stable per-task integer (1..N, tasks sorted alphabetically) so each task
     # gets a distinct value — written as SEPARATE files, matching the existing
-    # Karawun/Brainlab convention (see KUL_karawun2brainlab.sh: each tract/task
+    # Karawun/Brainlab convention (see legacy/KUL_karawun2brainlab.sh: each tract/task
     # is its own scaled .nii, and `importTractography -l <dir>/*` already
     # takes multiple separate label files directly — no combining needed).
     # Only runs once Karawun prep has produced its own T1w.nii.gz (the grid

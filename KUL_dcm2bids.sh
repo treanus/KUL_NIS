@@ -14,7 +14,7 @@ version="v1.0 - dd 24/10/2023"
 # Notes
 #  - NOW USES https://github.com/UNFmontreal/Dcm2Bids
 #  - works for GE/Siemens/Philips
-#  - wrap around for multiple subjects: use KUL_multisubjects_dcm2bids
+#  - wrap around for multiple subjects: loop over KUL_dcm2bids.sh (see README.md)
 #  - latest update fixed a bug with session naming (space was being inserted as part of session name, i.e. ses- 01)
 export LANG=us.UTF-8
 
