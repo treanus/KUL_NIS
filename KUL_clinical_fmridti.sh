@@ -2926,6 +2926,13 @@ function KUL_convert2bids {
     if [ ! -d "BIDS/sub-${participant}" ];then
         if [ $d_flag -eq 1 ]; then
             KUL_dcm2bids.sh -d $dicomzip -p ${participant} -c study_config/sequences.txt -e -v
+            dcm2bids_rc=$?
+            # exit 3 = the DICOM pre-flight could not prepare all series, or more
+            # than KUL_DCM_PREFLIGHT_MAXFAIL (default 2): the BIDS would be incomplete
+            if [ $dcm2bids_rc -eq 3 ]; then
+                echo "ERROR: DICOM pre-flight failed for too many series; see KUL_LOG/*dicom_preflight*. Stopping."
+                exit 1
+            fi
         else
             echo "Error: no dicom zip file given."
         fi

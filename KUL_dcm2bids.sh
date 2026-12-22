@@ -861,7 +861,8 @@ dcm2niix_log_file=$log_dir/${subj}_${sess}_dcm2niix_log_file.txt
 
  else
 
-    tmp="/tmp/${subj}"
+    # one temp dir per run (pid): two runs for the same participant must not share it
+    tmp="/tmp/${subj}_$$"
 
  fi
 
@@ -893,7 +894,9 @@ if [[ -d "$dcm" ]]; then
 
     # it is a directory
     kul_e2cl "  you gave the directory $dcm as input; linking to to $tmp/$subj" $log
-    ln -s "${cwd}/${dcm}" $tmp/$subj
+    # -n -f: if $tmp/$subj already exists as a link to a directory, replace it;
+    # plain ln -s would create the new link INSIDE the input folder instead
+    ln -sfn "${cwd}/${dcm}" $tmp/$subj
 
 else
 
@@ -950,6 +953,62 @@ if [ -d DICOM ]; then
         cp -f "${sb[0]}/$sb_dcm" "DICOM/localizer.dcm"
     fi
 fi
+
+# --- DICOM pre-flight (KUL_dicom_preflight.sh, added 2026-12-22) -------------
+# dcm2niix cannot decode some compressed DICOM (e.g. Siemens XA enhanced
+# multi-frame JPEG Lossless BOLD/MoCo/stats series: "Unable to decode JPEG")
+# and may even segfault, so those series went missing from BIDS without an
+# error. If any series in the input is compressed, dcm2bids gets a decompressed,
+# series-grouped copy instead (uncompressed files are symlinked; the input is
+# never modified). Report: $log_dir/<subj>_<sess>_dicom_preflight_report.tsv
+# Opt out with: export KUL_DCM_PREFLIGHT=0
+tmp_raw=""
+if [[ "${KUL_DCM_PREFLIGHT:-1}" != "0" ]] && [ -x "$kul_main_dir/KUL_dicom_preflight.sh" ]; then
+    kul_e2cl "  DICOM pre-flight: checking transfer syntaxes of all series (KUL_dicom_preflight.sh)" $log
+    rm -fr "${tmp}_preflight"
+    "$kul_main_dir/KUL_dicom_preflight.sh" -i "${tmp}" -o "${tmp}_preflight" \
+        > "$log_dir/${subj}_${sess}_dicom_preflight.txt" 2>&1
+    pf_rc=$?
+    PREFLIGHT_N_DECOMPRESSED=0; pf_status=0
+    if [ -f "${tmp}_preflight/preflight_status.env" ]; then
+        pf_status=1
+        source "${tmp}_preflight/preflight_status.env"
+        cp "${tmp}_preflight/preflight_report.tsv" "$log_dir/${subj}_${sess}_dicom_preflight_report.tsv"
+    fi
+    if [ "${PREFLIGHT_N_DECOMPRESSED:-0}" -gt 0 ]; then
+        kul_e2cl "    ${PREFLIGHT_N_DECOMPRESSED} compressed series were decompressed; converting from ${tmp}_preflight/dicom" $log
+        tmp_raw=${tmp}
+        tmp=${tmp}_preflight/dicom
+    else
+        if [ "${PREFLIGHT_N_COMPRESSED:-0}" -gt 0 ]; then
+            kul_e2cl "    no series could be decompressed, using the input as is" $log
+        else
+            kul_e2cl "    no compressed series, using the input as is" $log
+        fi
+        rm -fr "${tmp}_preflight"
+    fi
+    # Failure policy: all series failed, or more than KUL_DCM_PREFLIGHT_MAXFAIL
+    # (default 2) -> stop with exit 3 (KUL_clinical_fmridti.sh stops on that too);
+    # 1..MAXFAIL failed -> WARNING naming them, conversion continues without them.
+    # If the pre-flight itself could not run (no status file, e.g. no pydicom
+    # env), convert from the original input as before, with a warning.
+    if [ $pf_rc -ne 0 ]; then
+        if [ $pf_status -eq 0 ]; then
+            kul_e2cl "  WARNING: DICOM pre-flight did not run (exit $pf_rc); converting from the original input. Compressed series may be MISSING from BIDS. See $log_dir/${subj}_${sess}_dicom_preflight.txt" $log
+        else
+            pf_max=${KUL_DCM_PREFLIGHT_MAXFAIL:-2}
+            pf_failed=$(awk -F'\t' 'NR>1 && ($11 ~ /^FAIL/ || $11 ~ /^UNSUPPORTED/) {printf "%s (%s); ", $4, $11}' "$log_dir/${subj}_${sess}_dicom_preflight_report.tsv" 2>/dev/null)
+            if [ "${PREFLIGHT_N_FAILED:-0}" -ge "${PREFLIGHT_N_SERIES:-0}" ] || [ "${PREFLIGHT_N_FAILED:-0}" -gt "$pf_max" ]; then
+                kul_e2cl "  ERROR: DICOM pre-flight could not prepare ${PREFLIGHT_N_FAILED} of ${PREFLIGHT_N_SERIES} series (limit ${pf_max}, set KUL_DCM_PREFLIGHT_MAXFAIL to change): ${pf_failed}Stopping. See $log_dir/${subj}_${sess}_dicom_preflight.txt" $log
+                # remove the temp input (unzip dir or link) and the decompressed copy
+                rm -fr "${tmp_raw:-$tmp}_preflight" "${tmp_raw:-$tmp}"
+                exit 3
+            fi
+            kul_e2cl "  WARNING: DICOM pre-flight could not prepare ${PREFLIGHT_N_FAILED} of ${PREFLIGHT_N_SERIES} series; these will be MISSING from BIDS: ${pf_failed}See $log_dir/${subj}_${sess}_dicom_preflight.txt" $log
+        fi
+    fi
+fi
+# --- end DICOM pre-flight ---------------------------------------------------
 
 # dump the dicom tags of all dicoms in a file
 kul_e2cl "  brute force extraction of some relevant dicom tags of all dicom files of subject $subj into file $dump_file" $log
@@ -1844,6 +1903,10 @@ fi
 
 # clean up
 cleanup="rm -fr ${tmp}"
+if [ -n "$tmp_raw" ]; then
+    # DICOM pre-flight was used: remove the original link/unzip dir and the decompressed copy
+    cleanup="rm -fr ${tmp_raw} ${tmp_raw}_preflight"
+fi
 echo ${cleanup}
 eval ${cleanup}
 

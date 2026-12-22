@@ -27,3 +27,8 @@ dependencies:
                          # ("gdcmRescaler.cxx: An invalid logic behavior occurred"),
                          # which would quantise every fractional map to whole numbers.
                          # Every other mode works without it.
+  - pip
+  - pip:
+      - python-gdcm      # KUL_dicom_preflight.sh: decodes JPEG 2000 (and other compressed
+                         # transfer syntaxes pydicom cannot decode alone) before dcm2niix.
+                         # From PyPI: conda-forge has no python-gdcm.

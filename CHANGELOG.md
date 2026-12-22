@@ -29,6 +29,128 @@ entries below are the detailed change log.
     use (e.g. `step4_compare.py`), set `RSFMRI_BASE_DIR`.
 
 
+## Unreleased (2026-12-22 — compressed DICOM series silently missing after conversion)
+
+### New: `KUL_dicom_preflight.sh` (+ engine `KUL_dicom_preflight.py`)
+
+- **Problem.** A Siemens MAGNETOM Lumina (syngo XA60) export stores every series as
+  JPEG Lossless (`1.2.840.10008.1.2.4.70`). The BOLD, MoCo and scanner stats series
+  are also *enhanced multi-frame* files (36 frames per file). dcm2niix v1.0.20260416
+  cannot decode those ("decode_JPEG_SOF_0XC3: missing JPEG signature", "Unable to
+  decode JPEG. Please use dcmdjpeg to uncompress data.", "Failed to decode frame
+  1/36"). Run on the whole folder it then **segfaults**, and every series it had not
+  reached yet is lost. On a test patient it wrote 20 of the 47 series and no fMRI, with
+  nothing to say the rest was missing.
+  `KUL_dcm2bids.sh` and `KUL_dcm2bids_new.sh` never checked the transfer syntax, so
+  they failed the same way.
+- **What the new tool does.**
+  - Groups all DICOM files under a folder (any nesting) by SeriesInstanceUID and
+    reads each file's transfer syntax. It reads only the header up to group 0028, so
+    the 2911-file test set takes about 6 s.
+  - Writes a **copy** with one folder per series. The input is never modified.
+    Compressed files are decompressed with the right tool:
+    - JPEG (`.4.50/.51/.57/.70`): `dcmdjpeg`
+    - JPEG-LS (`.4.80/.81`): `dcmdjpls`
+    - RLE: `dcmdrle`
+    - Deflate: `dcmconv +te`
+    - JPEG 2000 / HTJ2K: `gdcmconv --raw`; if that is missing, any conda env with
+      python-gdcm (found automatically); if that is missing too, pydicom.
+
+    Uncompressed files are symlinked (`-k` copies them instead). Each output file is
+    checked to be uncompressed afterwards. A transfer syntax that cannot be decoded,
+    such as MPEG/HEVC video or JPEG 2000 with no decoder, is reported as UNSUPPORTED.
+  - With `-c`, runs dcm2niix **once per series**, each in its own process, so a crash
+    loses only that series. A series counts as failed on a non-zero exit, a signal
+    (SIGSEGV), a decode error in its log, or no NIfTI written. A failed series is
+    retried once, from a decompressed copy if it was not already decompressed.
+  - Always writes a completeness report:
+    - `preflight_report.tsv`: series number, description, number of files, transfer
+      syntax, multi-frame, action, NIfTIs written and status for every series
+    - `preflight_summary.txt`: the same, readable
+    - `preflight_status.env`: counts, can be sourced
+  - **Exits with code 2 if any image series was not prepared or converted.** A
+    partial conversion is never silent.
+- **Usage**
+  - `KUL_dicom_preflight.sh -i Studies -o Studies_preflight`: decompress only, e.g.
+    to give `Studies_preflight/dicom` to another converter
+  - `KUL_dicom_preflight.sh -i Studies -o Studies_preflight -c`: also run dcm2niix,
+    one process per series (`Studies_preflight/nifti/<series>/`)
+  - `KUL_dicom_preflight.sh -i Studies -o scan -s`: report only
+  - Other options:
+    - `-n` jobs (default: half the cores, at most 12)
+    - `-a` dcm2niix arguments (default `-b y -z y -f %s_%d`)
+    - `-l` lazy: decompress only the series dcm2niix fails on
+    - `-t` timeout per series
+    - `-v` verbose
+  - Python: pydicom from the `KUL_dicom` env (falls back to `python3`; override with
+    `KUL_PREFLIGHT_PYTHON`).
+- **Tested on one patient export** (47 series, 2911 files, all JPEG Lossless, 25 enhanced
+  multi-frame):
+  - `-c` converted 47/47 series in 25 s. All 47 NIfTIs are bit-identical (dims,
+    affine, voxel data) to the earlier manual dcmdjpeg + dcm2niix conversion.
+  - Plain dcm2niix on the same folder segfaults (exit 139) after 20/47.
+  - With `-l`, 19 series failed on the raw files and all 19 were recovered from the
+    decompressed copy.
+  - When dcm2niix is made to crash on one series, that series is reported FAIL and
+    the other 46 convert (exit 2).
+  - A fake MPEG-4 series is reported UNSUPPORTED (exit 2).
+  - JPEG 2000 converts both through python-gdcm and through pydicom.
+
+### `KUL_dcm2bids_new.sh`, `KUL_dcm2bids.sh`: automatic pre-flight before dcm2bids
+
+- After the input is unzipped or linked, `KUL_dicom_preflight.sh` runs on it. If any
+  series is compressed, dcm2bids gets the decompressed, series-grouped copy
+  (`<tmp>_preflight/dicom`); otherwise nothing changes. Clean-up removes the copy.
+- The report is saved as `KUL_LOG/<script>/<subj>_<sess>_dicom_preflight_report.tsv`
+  (with `..._dicom_preflight.txt`). What happens when series cannot be prepared is
+  described under "Failure policy" below.
+- To turn it off: `export KUL_DCM_PREFLIGHT=0`.
+- In `KUL_dcm2bids.sh` it runs after the SmartBrain/Localizer copies, which need the
+  original folder names.
+
+
+### Failure policy, KUL_clinical stop, and fixes found in the end-to-end test
+
+- **Failure policy** (`KUL_dcm2bids.sh`, `KUL_dcm2bids_new.sh`):
+  - 1 or 2 series cannot be prepared: WARNING in the log naming each series and
+    why; conversion continues without them.
+  - More than 2, or all series (including when no series is found): ERROR naming
+    them, the temp copies are removed, and the script **exits with code 3**.
+  - The limit is `KUL_DCM_PREFLIGHT_MAXFAIL` (default 2).
+  - If the pre-flight itself cannot run (e.g. no Python with pydicom), conversion
+    goes ahead from the original input with a WARNING, as before this change.
+- **`KUL_clinical_fmridti.sh`** stops when `KUL_dcm2bids.sh` exits with code 3, so a
+  BIDS folder missing most of its series is never processed. Other exit codes
+  behave as before. (After conversion `KUL_check_data` still prompts only if the
+  T1w or the hd-glio inputs are missing; missing fMRI/dMRI is only a WARNING.)
+- **Pre-existing bug fixed: a run could write into the input folder.** The default
+  temp dir was `/tmp/<subj>`, shared by every run for the same participant. When a
+  second run started while `/tmp/<subj>/<subj>` still existed as a link, `ln -s`
+  created the new link *inside* the linked input folder (a link loop in the user's
+  DICOM folder). The default temp dir is now `/tmp/<subj>_<pid>`, and the link is
+  made with `ln -sfn`.
+- **Pre-flight: symlink loops and duplicate links no longer multiply files.** The
+  directory walk skips folders whose real path it has already visited (a loop had
+  turned 2911 files into 58220).
+- **End-to-end test on the same export** (`KUL_dcm2bids.sh -d <dir> -p <subj> -c <config> -e -v`,
+  Siemens Lumina XA60, 47 series, all JPEG Lossless):
+  - Pre-flight on: 47/47 series decompressed; BIDS has T1w, 2x ce-gadolinium T1w,
+    FLAIR, T2w and all 6 BOLD runs (RTHAND, RTUPPERLIMB, RTFOOT run-01/02,
+    LANGUAGE, MEMORY); 49 s; exit 0. The 6 BOLD series are voxel-identical (data
+    and affine) to the earlier manual conversion.
+  - Pre-flight off (`KUL_DCM_PREFLIGHT=0`, the old behaviour): anatomy only, **no
+    BOLD at all**, and still exit 0.
+  - Failure policy on scratch sets with undecodable (MPEG-4) series: 1 of 5 ->
+    WARNING, exit 0; 3 of 5 -> ERROR, exit 3; 5 of 5 -> ERROR, exit 3. Temp copies
+    removed and the input unchanged in every case.
+
+### `share/envs/KUL_dicom.yml`: python-gdcm added
+
+- `python-gdcm` (from PyPI, installed with pip) lets pydicom decode JPEG 2000 and other syntaxes it cannot decode
+  alone, so the pre-flight no longer depends on finding gdcm in another env.
+- KUL_software_setup installs it too, also into a `KUL_dicom` env that already exists. By hand:
+  `<env>/bin/python -m pip install python-gdcm`.
+
 ## Unreleased (2026-12-16 — SS3T-CSD for single-shell data, recon-all-clinical for multiparc)
 
 ### `KUL_dwiprep.sh`: SS3T-CSD is the 3-tissue FOD for single-shell data
