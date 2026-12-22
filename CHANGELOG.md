@@ -62,6 +62,19 @@ entries below are the detailed change log.
   `JLF-volume` (old names still work); new key `jlf_library`.
 - FS-volume: the fornix now comes from `mri_sclimbic_seg`, so a subject whose `mri_cc` failed still gets one.
 
+## Unreleased (2026-12-22 — freeview colour table for the HCPMMP1 (Glasser) parcellation)
+
+- New `atlases/glasser/HCPMMP1+aseg_FreeSurferColorLUT.txt`: a FreeSurfer-format colour table for
+  `HCPMMP1+aseg.mgz`, as the Lausanne folder has for each scale. Load it with
+  `freeview -v <subj>/mri/HCPMMP1+aseg.mgz:colormap=lut:lut=atlases/glasser/HCPMMP1+aseg_FreeSurferColorLUT.txt`.
+  It lists all 406 labels the volume can hold: the subcortical and corpus callosum labels with FreeSurfer's
+  names and colours, `ctx-lh-unknown`/`ctx-rh-unknown` (1000/2000), and the 360 parcels (left 1001–1180,
+  right 2001–2180: 1000 or 2000 plus the annot index, as `mri_aparc2aseg` numbers them) with the names and
+  colours of the annots.
+- New `atlases/glasser/make_glasser_lut.py` regenerates it from the annots in the folder and
+  FreeSurfer's colour table (its argument: `$FREESURFER_HOME/FreeSurferColorLUT.txt`).
+- Checked: every label of a recon-all and of a `-E JLF-volume` `HCPMMP1+aseg.mgz` is in the table.
+
 ## Unreleased (2026-12-22 — compressed DICOM series silently missing after conversion)
 
 ### New: `KUL_dicom_preflight.sh` (+ engine `KUL_dicom_preflight.py`)
