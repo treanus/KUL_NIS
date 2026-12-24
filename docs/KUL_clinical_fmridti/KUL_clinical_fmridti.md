@@ -123,6 +123,11 @@ That renders the figures and adds the fMRI activation labels to `Karawun/`, but 
 PACS DICOMs and needs no donor DICOM in place yet. Once the screenshots look right, re-run
 the same underlay with `-R` to produce the DICOMs.
 
+**If `-R` reports `TIMED OUT`.** A render ran out of time (most often the Associative
+tract group on a slow or busy machine) and its DICOMs were skipped. Raise the time limit
+with an environment variable and repeat the same `-R` command; only the missing series
+are redone. See [Render timeouts](#render-timeouts).
+
 **`-R` does not push to Brainlab.** When Karawun prep finishes it prints an
 `importTractography` command to run manually (after `conda activate KarawunDev`), which
 writes `Karawun/sub-{participant}/sub-{participant}_for_elements`.
@@ -652,3 +657,59 @@ ipcs -s | awk '/^0x/ {print $2}' | xargs -r -n1 ipcrm -s
 ```
 
 The pipeline does not do this automatically: on a shared machine those processes may belong to someone else's live run.
+
+#### Render timeouts
+
+Each `mrview` render (all slices of one orientation of one tract or map) has a time limit.
+If a render runs out of time, its PNGs are discarded and **no DICOMs are made for that
+series**. The rest of the export carries on.
+
+| Variable | Default | What it limits |
+|---|---|---|
+| `KUL_RENDER_TIMEOUT` | `600` s | every tract and map render |
+| `KUL_RENDER_TIMEOUT_ASSOC` | `1200` s | the **Associative** tract group render, which loads up to 24 bundles in one `mrview` and is the one most likely to run out of time |
+| `KUL_RENDER_RETRY_FACTOR` | `2` | a render that timed out is retried once, automatically, with this many times its limit (so 2400 s for Associative by default) |
+| `KUL_RENDER_PAR` | `3` | how many renders run at once |
+
+The first lines of a `-R`/`-F` run print the limits in force.
+
+**What you see when it happens.** During the run:
+
+```
+WARNING: Associative_TRA TIMED OUT after 1200 s (attempt 1/2, 61/180 PNGs done).
+         Retrying Associative_TRA with a longer limit: 2400 s.
+```
+
+If the retry also runs out of time, the run ends with `PACS/figure generation finished
+WITH FAILURES`, a `TIMED OUT` row for each affected series naming the variable to raise,
+and what to do next. The exit status is 1.
+
+**What to do.**
+
+1. **Find out whether the render was slow or blocked.** Run the export again and watch
+   `mrview` while it renders:
+
+   ```bash
+   top -c -p $(pgrep -dx, mrview)
+   ```
+
+   - **Busy CPU: it is slow.** It needs more time, so go to step 2.
+   - **0% CPU: it is blocked**, not slow, and no time limit will be enough. Clear stale
+     `mrview` processes (see [If renders hang](#if-renders-hang)) and/or render one at a time
+     with `KUL_RENDER_PAR=1`. One at a time also gives each render all CPU threads, so it
+     helps slow renders too.
+
+2. **Raise the limit the summary names** and repeat the **same** `-R` command. The value is
+   in seconds and must be higher than what the retry already had:
+
+   ```bash
+   # this run only
+   KUL_RENDER_TIMEOUT_ASSOC=4800 KUL_clinical_fmridti.sh -p {participant} -t 1 -R 4
+
+   # or for every run in this terminal
+   export KUL_RENDER_TIMEOUT_ASSOC=4800
+   ```
+
+   Series that already finished are kept, so the re-run only renders what is missing.
+
+These are environment variables, not `study_config` keys, so `-x` cannot set them.

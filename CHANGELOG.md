@@ -31,6 +31,20 @@ entries below are the detailed change log.
 
 ## Unreleased (2026-12-23 — tidy-up: legacy scripts, TODO.md)
 
+- `KUL_clinical_fmridti.sh` PACS renders, timeouts:
+  - Fix: the Associative group render now actually gets its own limit
+    (`KUL_RENDER_TIMEOUT_ASSOC`, default 1200 s). The limit was computed but never
+    passed to the render, so Associative ran with the 600 s general limit and setting
+    `KUL_RENDER_TIMEOUT_ASSOC` had no effect.
+  - A render that timed out is retried with twice its limit (`KUL_RENDER_RETRY_FACTOR`,
+    default 2) instead of the same limit, which a slow render would just hit again.
+  - The warning names the variable to raise and gives an example command; the failure
+    summary marks such series `TIMED OUT` (it used to say only "mrview exit 124") and
+    explains how to tell a slow render from a blocked one and what to do.
+  - `KUL_RENDER_TIMEOUT`, `KUL_RENDER_TIMEOUT_ASSOC`, `KUL_RENDER_RETRY_FACTOR`,
+    `KUL_RENDER_PAR` and `MRVIEW_BIN` are listed in `-h` and in the docs (new section
+    "Render timeouts"); a value that is not a positive whole number now stops the run.
+  - The limits in force are printed at the start of `-R`/`-F`.
 - New `TODO.md`: ideas, unfinished work and tests.
 - New folder `legacy/` for scripts that no current pipeline calls (not on the `PATH`, not maintained; see its README):
   `KUL_dcm2bids.py`, `KUL_karawun2brainlab.sh`, `KUL_maskconnectivity`, `KUL_MRtrix3_connectome.sh`,

@@ -106,6 +106,21 @@ Optional arguments:
           editing them. Every step of the pipeline is configured through
           study_config/ -- see study_config/_base/README.md for which file
           drives which script.
+
+     Environment variables for the -R/-F renders (set them in front of the command,
+     e.g.  KUL_RENDER_TIMEOUT_ASSOC=3600 `basename $0` -p P001 -t 1 -R 4 ):
+     KUL_RENDER_TIMEOUT        time limit (seconds) of one mrview render, i.e. all
+                               slices of one orientation (default 600)
+     KUL_RENDER_TIMEOUT_ASSOC  same, for the Associative tract group render, which
+                               loads up to 24 bundles at once (default 1200)
+     KUL_RENDER_RETRY_FACTOR   a render that timed out is retried once with this
+                               many times its limit (default 2)
+     KUL_RENDER_PAR            renders run at once (default 3); 1 = one at a time,
+                               the fix when renders block each other (0% CPU)
+     MRVIEW_BIN                mrview binary to use, if PATH finds the wrong one
+     If the run ends with "TIMED OUT" in its failure summary, raise the variable
+     that summary names and repeat the same -R command: only incomplete series are
+     redone.
 USAGE
 
 	exit 1
@@ -1260,8 +1275,20 @@ except Exception:
     # 24 bundles in one mrview, so that render gets twice as long. Both are seconds.
     _render_timeout=${KUL_RENDER_TIMEOUT:-600}
     _render_timeout_assoc=${KUL_RENDER_TIMEOUT_ASSOC:-1200}
+    # A retry after a timeout gets this many times the limit (see _mrview_capture).
+    _render_retry_factor=${KUL_RENDER_RETRY_FACTOR:-2}
+    for _tv in _render_timeout _render_timeout_assoc _render_retry_factor; do
+        if ! [[ "${!_tv}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "ERROR: render time setting is not a positive whole number: ${_tv}='${!_tv}'" >&2
+            echo "       KUL_RENDER_TIMEOUT / KUL_RENDER_TIMEOUT_ASSOC are seconds (e.g. 2400);" >&2
+            echo "       KUL_RENDER_RETRY_FACTOR is a multiplier (e.g. 2)." >&2
+            exit 1
+        fi
+    done
     [ $mrview_threads -lt 1 ] && mrview_threads=1
     echo "Render parallelism: $_render_par concurrent mrview, $mrview_threads Mesa thread(s) each"
+    echo "Render time limit per orientation: ${_render_timeout} s (Associative: ${_render_timeout_assoc} s;" \
+         "a retry after a timeout gets ${_render_retry_factor}x)"
 
     # --- Portable headless-mrview environment (Linux Mint / Ubuntu, GPU or not) ---
     # Every mrview capture below is prefixed with $_mrview_env. This:
@@ -1434,9 +1461,16 @@ except Exception:
     # A short render is retried once from scratch; previously any single PNG
     # counted as "done", so a run killed by the timeout left a truncated series
     # that every later run skipped.
+    # If attempt 1 was killed by the time limit, the retry gets
+    # KUL_RENDER_RETRY_FACTOR (default 2) times the limit: a render that was slow
+    # is likely to be just as slow the second time. A non-timeout failure
+    # (crash, short PNG count) is retried with the same limit.
     _mrview_capture() {
         local slot="$1" png_dir="$2" expected="$3" label="$4" args="$5" tlimit="${6:-$_render_timeout}"
-        local attempt rc got logf mtmp
+        local attempt rc got logf mtmp timed_out=0 tlimit_first="${6:-$_render_timeout}"
+        # The variable that sets this render's limit, so the warning names the right one.
+        local tvar=KUL_RENDER_TIMEOUT
+        [[ "$label" == Associative_* ]] && tvar=KUL_RENDER_TIMEOUT_ASSOC
         logf="$_pacs_logdir/${label}.log"
         for attempt in 1 2; do
             mkdir -p "$png_dir"
@@ -1461,14 +1495,32 @@ except Exception:
             if [ $rc -eq 0 ] && [ "$got" -eq "$expected" ]; then
                 return 0
             fi
-            [ $rc -eq 124 ] || [ $rc -eq 137 ] && \
-                echo "WARNING: ${label} hit the ${tlimit} s render limit (raise KUL_RENDER_TIMEOUT / KUL_RENDER_TIMEOUT_ASSOC on a slow or loaded host)"
-            echo "WARNING: ${label} rendered ${got}/${expected} PNGs (mrview exit ${rc}), attempt ${attempt}/2"
+            # 124 = timeout sent SIGTERM; 137 = it had to SIGKILL after the -k grace period
+            if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+                timed_out=1
+                echo "WARNING: ${label} TIMED OUT after ${tlimit} s (attempt ${attempt}/2, ${got}/${expected} PNGs done)."
+            else
+                timed_out=0
+                echo "WARNING: ${label} rendered ${got}/${expected} PNGs (mrview exit ${rc}), attempt ${attempt}/2"
+            fi
             if [ $attempt -lt 2 ]; then
                 rm -rf "$png_dir"
+                if [ $timed_out -eq 1 ]; then
+                    tlimit=$(( tlimit_first * ${_render_retry_factor} ))
+                    echo "         Retrying ${label} with a longer limit: ${tlimit} s."
+                fi
             fi
         done
-        _pacs_note_fail "render" "$label" "${got}/${expected} PNGs, mrview exit ${rc} — see ${logf}"
+        if [ $timed_out -eq 1 ]; then
+            echo "WARNING: ${label} timed out on its last attempt; its DICOMs will be skipped."
+            echo "         Re-run the same -R command with a longer limit (above the ${tlimit} s retry), e.g.:"
+            echo "           ${tvar}=$(( tlimit * 2 )) $(basename "$0") <same options as this run>"
+            echo "         (seconds; now ${tlimit_first}). If mrview sat at 0% CPU, it was blocked,"
+            echo "         not slow: see 'Render timeouts' in the docs (KUL_RENDER_PAR=1)."
+            _pacs_note_fail "render" "$label" "TIMED OUT (${tlimit_first} s, retry ${tlimit} s), ${got}/${expected} PNGs; raise ${tvar} — see ${logf}"
+        else
+            _pacs_note_fail "render" "$label" "${got}/${expected} PNGs, mrview exit ${rc} — see ${logf}"
+        fi
         return 1
     }
 
@@ -1827,7 +1879,7 @@ print(f'{lo:g},{hi:g}')
                     -load $underlay -mode 1 -plane $plane \
                     -tractography.lighting 1 -tractography.slab 1.5 -tractography.thickness 0.3 \
                     -noannotations -orientlabel 0 -voxelinfo 0 -colourbar 0 \
-                    $mrview_tck $voxel_index -force -exit"
+                    $mrview_tck $voxel_index -force -exit" "$tlimit"
             fi
         done
 
@@ -2440,6 +2492,25 @@ print(f'{lo:g},{hi:g}')
         echo "--------------------------------------------------------------"
         echo " $(grep -c '' "$_pacs_fail_file") failure(s). Logs: $_pacs_logdir"
         echo " Re-running with -R retries only what is missing or incomplete."
+        if grep -q 'TIMED OUT' "$_pacs_fail_file"; then
+            echo ""
+            echo " Some renders TIMED OUT. Re-running with the same limits will most"
+            echo " likely time out again. Limits now (seconds, per orientation):"
+            echo "   KUL_RENDER_TIMEOUT=${_render_timeout}  KUL_RENDER_TIMEOUT_ASSOC=${_render_timeout_assoc}"
+            echo " 1. Slow or blocked? While the next run renders, watch mrview with:"
+            echo "      top -c -p \$(pgrep -dx, mrview)"
+            echo "    busy CPU = slow -> raise the limit named in the table for the next"
+            echo "      run (the retry already had ${_render_retry_factor}x it, so go higher than that), e.g."
+            _ex=""
+            grep -q 'raise KUL_RENDER_TIMEOUT_ASSOC' "$_pacs_fail_file" && \
+                _ex="KUL_RENDER_TIMEOUT_ASSOC=$(( _render_timeout_assoc * _render_retry_factor * 2 ))"
+            grep -q 'raise KUL_RENDER_TIMEOUT ' "$_pacs_fail_file" && \
+                _ex="${_ex:+$_ex }KUL_RENDER_TIMEOUT=$(( _render_timeout * _render_retry_factor * 2 ))"
+            echo "      ${_ex} $(basename "$0") <same options as this run>"
+            echo "    0% CPU   = blocked -> clear stale mrview (see the warning at the"
+            echo "      start of -R) and/or render serially with KUL_RENDER_PAR=1."
+            echo " 2. Only the incomplete series are redone; finished ones are kept."
+        fi
         echo "=============================================================="
         rm -f "$_pacs_fail_file"
         exit 1
